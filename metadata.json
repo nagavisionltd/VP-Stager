@@ -1,0 +1,7 @@
+{
+  "name": "StagedAI - Virtual Real Estate Staging",
+  "description": "Transform static, empty property photos into professional, virtually staged cinematic video tours using advanced GenAI. Perfect for real estate agents and developers looking to boost listing engagement.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
