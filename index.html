@@ -18,6 +18,18 @@
       button { cursor: pointer; }
       ::selection { background: #d5fa62; color: #171914; }
       .font-display { font-family: 'Manrope', sans-serif; }
+
+      [data-reveal] { opacity: 0; transform: translate3d(0, 24px, 0); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); }
+      [data-reveal].is-visible { opacity: 1; transform: translate3d(0, 0, 0); }
+      [data-reveal] .group { transition-delay: .06s; }
+      .snap-x { scrollbar-width: thin; scrollbar-color: rgba(213,250,98,.45) rgba(255,255,255,.08); }
+      .snap-x::-webkit-scrollbar { height: 6px; }
+      .snap-x::-webkit-scrollbar-track { background: rgba(255,255,255,.08); border-radius: 99px; }
+      .snap-x::-webkit-scrollbar-thumb { background: rgba(213,250,98,.45); border-radius: 99px; }
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        [data-reveal] { opacity: 1; transform: none; transition: none; }
+      }
     </style>
   </head>
   <body>
