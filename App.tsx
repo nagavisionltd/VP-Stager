@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppStep, StagingStyle, StagingState } from './types';
 import { STAGING_STYLES, INITIAL_CREDITS, COST_STAGED_IMAGE, COST_STAGED_VIDEO } from './constants';
 import { geminiService } from './services/geminiService';
@@ -20,9 +20,17 @@ const SHOWCASE = [
   { title: 'Collected & considered', type: 'DINING', image: 'https://images.unsplash.com/photo-1600210492493-0946911123ea?auto=format&fit=crop&w=1100&q=85', style: 'bohemian' }
 ];
 
+const readSavedStyle = (): StagingStyle | null => {
+  try {
+    const savedId = window.localStorage.getItem('vp-stager:selected-style');
+    return savedId ? STAGING_STYLES.find(style => style.id === savedId) ?? null : null;
+  } catch { return null; }
+};
+
 const App: React.FC = () => {
   const [step, setStep] = useState<AppStep>(AppStep.LANDING);
-  const [state, setState] = useState<StagingState>({ originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: null, credits: INITIAL_CREDITS });
+  const [state, setState] = useState<StagingState>({ originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: readSavedStyle(), credits: INITIAL_CREDITS });
+  const [isChangingStyle, setIsChangingStyle] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [processingMessage, setProcessingMessage] = useState('');
@@ -33,6 +41,31 @@ const App: React.FC = () => {
   const uploadRef = useRef<HTMLInputElement>(null);
   const pricingRef = useRef<HTMLElement>(null);
   const workspaceRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    try {
+      if (state.selectedStyle) window.localStorage.setItem('vp-stager:selected-style', state.selectedStyle.id);
+      else window.localStorage.removeItem('vp-stager:selected-style');
+    } catch { /* Storage may be unavailable in private browsing. */ }
+  }, [state.selectedStyle]);
+
+  useEffect(() => {
+    const nodes = document.querySelectorAll<HTMLElement>('[data-reveal]');
+    if (!('IntersectionObserver' in window)) {
+      nodes.forEach(node => node.classList.add('is-visible'));
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    nodes.forEach(node => observer.observe(node));
+    return () => observer.disconnect();
+  }, [step]);
 
   const activeStep = useMemo(() => {
     if (step === AppStep.UPLOAD) return 1;
@@ -62,7 +95,7 @@ const App: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  const chooseStyle = (style: StagingStyle) => setState(prev => ({ ...prev, selectedStyle: style }));
+  const chooseStyle = (style: StagingStyle) => { setState(prev => ({ ...prev, selectedStyle: style })); setIsChangingStyle(false); };
 
   const handleGenerateStaging = async () => {
     if (!state.originalImage || !state.selectedStyle) { setError('Choose a design direction to continue.'); return; }
@@ -95,7 +128,7 @@ const App: React.FC = () => {
   };
 
   const resetProject = () => {
-    setState(prev => ({ ...prev, originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: null }));
+    setState(prev => ({ ...prev, originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: null })); setIsChangingStyle(false);
     setStep(AppStep.LANDING); setError(null); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -127,8 +160,8 @@ const App: React.FC = () => {
 
   const renderLanding = () => (
     <>
-      <section className="relative min-h-[760px] lg:min-h-[830px] overflow-hidden bg-[#10110f]">
-        <div className="absolute inset-0"><img src="https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=2200&q=90" className="w-full h-full object-cover opacity-40" /><div className="absolute inset-0 bg-gradient-to-r from-[#10110f] via-[#10110f]/90 to-[#10110f]/20" /><div className="absolute inset-0 bg-gradient-to-t from-[#10110f] via-transparent to-[#10110f]/20" /></div>
+      <section data-reveal className="relative min-h-[760px] lg:min-h-[830px] overflow-hidden bg-[#10110f]">
+        <div className="absolute inset-0"><img onError={(e) => { const img = e.currentTarget; if (img.dataset.fallback) return; img.dataset.fallback = '1'; img.src = 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1200&q=80'; }} src="https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=2200&q=90" className="w-full h-full object-cover opacity-40" /><div className="absolute inset-0 bg-gradient-to-r from-[#10110f] via-[#10110f]/90 to-[#10110f]/20" /><div className="absolute inset-0 bg-gradient-to-t from-[#10110f] via-transparent to-[#10110f]/20" /></div>
         <div className="relative max-w-[1440px] mx-auto px-5 md:px-10 pt-40 pb-24 grid lg:grid-cols-[1.05fr_.95fr] gap-14 items-center">
           <div className="max-w-2xl">
             <div className="inline-flex items-center gap-2 border border-[#d5fa62]/25 bg-[#d5fa62]/10 rounded-full px-4 py-2 text-[#d5fa62] text-[10px] tracking-[.22em] font-bold uppercase mb-8"><span className="w-1.5 h-1.5 bg-[#d5fa62] rounded-full animate-pulse" /> Virtual staging, reimagined</div>
@@ -158,8 +191,8 @@ const App: React.FC = () => {
       <section id="how-it-works" className="bg-[#f2f0e9] text-[#171914] py-28 md:py-36">
         <div className="max-w-[1440px] mx-auto px-5 md:px-10">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 mb-16"><div><p className="text-xs tracking-[.2em] uppercase font-bold text-[#68705a] mb-5">A simple three-step flow</p><h2 className="text-5xl md:text-7xl leading-[.95] tracking-[-.07em] font-semibold max-w-3xl">From empty to <span className="italic font-normal">exceptional.</span></h2></div><p className="text-[#171914]/60 max-w-sm leading-relaxed">No complicated software. No design skills required. Just a room, a direction and a little imagination.</p></div>
-          <div className="grid md:grid-cols-3 gap-4">
-            {[{n:'01',title:'Bring the room',desc:'Upload a clear photo of an empty or lightly furnished space. We keep the bones of the room intact.',img:'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=900&q=85'},{n:'02',title:'Set the mood',desc:'Choose a design direction that fits the property and the people you want to reach.',img:'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=900&q=85'},{n:'03',title:'Make the reveal',desc:'Generate your staged image, then turn it into a cinematic video tour ready to share.',img:'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=900&q=85'}].map(item => <div key={item.n} className="group bg-white rounded-[1.7rem] overflow-hidden"><div className="relative overflow-hidden"><img src={item.img} className="w-full aspect-[5/4] object-cover group-hover:scale-105 transition duration-700" /><span className="absolute top-5 left-5 bg-[#d5fa62] px-3 py-2 rounded-full text-xs font-black">{item.n}</span></div><div className="p-8"><h3 className="text-2xl font-semibold tracking-tight mb-3">{item.title}</h3><p className="text-sm leading-relaxed text-black/55">{item.desc}</p></div></div>)}
+          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-4 -mx-1 px-1">
+            {[{n:'01',title:'Bring the room',desc:'Upload a clear photo of an empty or lightly furnished space. We keep the bones of the room intact.',img:'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=900&q=85'},{n:'02',title:'Set the mood',desc:'Choose a design direction that fits the property and the people you want to reach.',img:'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=900&q=85'},{n:'03',title:'Make the reveal',desc:'Generate your staged image, then turn it into a cinematic video tour ready to share.',img:'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=900&q=85'}].map(item => <div key={item.n} className="group bg-white rounded-[1.7rem] overflow-hidden min-w-[min(84vw,390px)] md:min-w-[360px] snap-start shrink-0"><div className="relative overflow-hidden"><img src={item.img} className="w-full aspect-[5/4] object-cover group-hover:scale-105 transition duration-700" /><span className="absolute top-5 left-5 bg-[#d5fa62] px-3 py-2 rounded-full text-xs font-black">{item.n}</span></div><div className="p-8"><h3 className="text-2xl font-semibold tracking-tight mb-3">{item.title}</h3><p className="text-sm leading-relaxed text-black/55">{item.desc}</p></div></div>)}
           </div>
         </div>
       </section>
@@ -167,7 +200,7 @@ const App: React.FC = () => {
       <section id="showcase" className="bg-[#171914] text-white py-28 md:py-36">
         <div className="max-w-[1440px] mx-auto px-5 md:px-10">
           <div className="flex flex-col md:flex-row justify-between md:items-end gap-6 mb-14"><div><p className="text-[#d5fa62] text-xs tracking-[.2em] uppercase font-bold mb-5">A little inspiration</p><h2 className="text-5xl md:text-7xl tracking-[-.07em] leading-none font-semibold">Find your <span className="italic font-normal text-[#d5fa62]">style.</span></h2></div><p className="text-white/50 max-w-sm text-sm leading-relaxed">Different properties call for different stories. Pick a direction and make it your own.</p></div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">{SHOWCASE.map((item) => <button key={item.title} onClick={() => { const s = STAGING_STYLES.find(x => x.id === item.style); if (s) chooseStyle(s); startProject(); }} className="group text-left"><div className="relative overflow-hidden rounded-[1.4rem]"><img src={item.image} className="w-full aspect-[4/5] object-cover group-hover:scale-105 transition duration-700" /><div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" /><span className="absolute top-5 left-5 text-[9px] tracking-[.2em] font-bold text-white/75">{item.type}</span><span className="absolute bottom-5 left-5 right-5 flex items-end justify-between"><span className="text-xl font-semibold">{item.title}</span><span className="w-9 h-9 rounded-full bg-[#d5fa62] text-black flex items-center justify-center opacity-0 group-hover:opacity-100 transition">↗</span></span></div></button>)}</div>
+          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-4 -mx-1 px-1">{SHOWCASE.map((item) => <button key={item.title} onClick={() => { const s = STAGING_STYLES.find(x => x.id === item.style); if (s) chooseStyle(s); startProject(); }} className="group text-left min-w-[min(78vw,340px)] md:min-w-[290px] snap-start shrink-0"><div className="relative overflow-hidden rounded-[1.4rem]"><img src={item.image} className="w-full aspect-[4/5] object-cover group-hover:scale-105 transition duration-700" /><div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" /><span className="absolute top-5 left-5 text-[9px] tracking-[.2em] font-bold text-white/75">{item.type}</span><span className="absolute bottom-5 left-5 right-5 flex items-end justify-between"><span className="text-xl font-semibold">{item.title}</span><span className="w-9 h-9 rounded-full bg-[#d5fa62] text-black flex items-center justify-center opacity-0 group-hover:opacity-100 transition">↗</span></span></div></button>)}</div>
         </div>
       </section>
 
@@ -192,7 +225,21 @@ const App: React.FC = () => {
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10"><div><button onClick={resetProject} className="text-xs text-black/45 hover:text-black mb-5">← Back to home</button><p className="text-xs tracking-[.2em] uppercase font-bold text-[#78805f] mb-3">Your creative workspace</p><h1 className="text-4xl md:text-6xl tracking-[-.07em] font-semibold">{step === AppStep.PREVIEW ? 'Your tour is ready.' : step === AppStep.VIDEO_GEN ? 'Creating your tour…' : step === AppStep.UPLOAD ? 'Start with a space.' : 'Shape the space.'}</h1></div><div className="flex gap-2">{['Upload','Design','Export'].map((label,i)=><div key={label} className={`flex items-center gap-2 px-4 py-2 rounded-full text-[10px] tracking-wider font-bold uppercase ${activeStep >= i+1 ? 'bg-[#171914] text-white' : 'bg-white text-black/35'}`}><span>{i+1}</span><span className="hidden sm:inline">{label}</span></div>)}</div></div>
         {error && <div className="mb-7 bg-red-50 border border-red-200 text-red-700 rounded-xl px-5 py-4 text-sm">{error}</div>}
         {step === AppStep.UPLOAD && <div className="grid lg:grid-cols-[1.1fr_.9fr] gap-8"><div className="bg-white rounded-[2rem] p-7 md:p-12 min-h-[480px] flex flex-col justify-center"><div className="w-14 h-14 rounded-2xl bg-[#eaf5ce] text-[#46552b] flex items-center justify-center text-2xl mb-8">↑</div><h2 className="text-3xl md:text-4xl tracking-[-.05em] font-semibold mb-3">Bring your room to life.</h2><p className="text-sm text-black/50 max-w-md leading-relaxed mb-9">Upload a well-lit photo of an empty room. Straight walls, clear corners and a level camera angle help create the best result.</p><button onClick={() => uploadRef.current?.click()} className="bg-[#171914] text-white rounded-full px-7 py-4 font-bold text-sm w-fit hover:bg-black">Choose a photo ↗</button><input ref={uploadRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFileUpload} className="hidden" /><p className="text-[10px] text-black/35 mt-5">JPG, PNG or WEBP · Up to 20MB</p></div><div className="rounded-[2rem] overflow-hidden relative min-h-[380px]"><img src="https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1000&q=85" className="absolute inset-0 w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" /><div className="absolute bottom-8 left-8 text-white"><p className="text-[#d5fa62] text-[10px] tracking-[.2em] font-bold mb-2">A GOOD PHOTO MAKES ALL THE DIFFERENCE</p><p className="text-2xl font-semibold max-w-xs">Keep the architecture. Change the atmosphere.</p></div></div></div>}
-        {step === AppStep.STAGING && <div className="grid lg:grid-cols-[1.2fr_.8fr] gap-8"><div className="bg-white rounded-[2rem] p-4 md:p-6"><div className="flex items-center justify-between px-2 py-3"><div><p className="font-semibold">Room preview</p><p className="text-xs text-black/40">{state.stagedImage ? 'Your staged result' : 'Original photo'}</p></div><button onClick={() => setStep(AppStep.UPLOAD)} className="text-xs font-bold text-black/45 hover:text-black">Change photo</button></div><div className="relative rounded-[1.4rem] overflow-hidden bg-[#e9e8e2] aspect-[4/3]">{state.stagedImage ? <img src={state.stagedImage} className="w-full h-full object-cover" /> : state.originalImage && <img src={state.originalImage} className="w-full h-full object-cover" />}{isProcessing && <div className="absolute inset-0 bg-[#111]/70 backdrop-blur-sm flex flex-col items-center justify-center text-white text-center p-8"><div className="w-12 h-12 rounded-full border-2 border-[#d5fa62] border-t-transparent animate-spin mb-6" /><h3 className="text-xl font-semibold mb-2">Working on the details</h3><p className="text-sm text-white/55">{processingMessage}</p></div>}</div>{state.stagedImage && !isProcessing && <div className="mt-5 flex flex-col sm:flex-row gap-3"><button onClick={handleGenerateVideo} className="flex-1 bg-[#171914] text-white rounded-full py-4 font-bold text-sm hover:bg-black">Create cinematic tour · {COST_STAGED_VIDEO} credits ↗</button><a href={state.stagedImage} download="vp-stager-image.png" className="px-6 py-4 rounded-full border border-black/10 text-center text-sm font-bold">Download image ↓</a></div>}</div><div className="bg-white rounded-[2rem] p-6 md:p-8"><p className="text-xs tracking-[.18em] uppercase font-bold text-[#78805f] mb-2">01 / Choose a direction</p><h2 className="text-2xl font-semibold tracking-tight mb-2">What should it feel like?</h2><p className="text-xs text-black/45 mb-6">Choose a style. You can change it before generating.</p><div className="grid grid-cols-2 gap-3">{STAGING_STYLES.map(style=><StyleCard key={style.id} style={style} isSelected={state.selectedStyle?.id === style.id} onSelect={chooseStyle} />)}</div><button onClick={handleGenerateStaging} disabled={!state.selectedStyle || isProcessing || !!state.stagedImage} className="w-full mt-7 bg-[#d5fa62] text-[#171914] rounded-full py-4 font-bold text-sm disabled:opacity-40 hover:bg-[#e3ff91] transition">Generate staging · {COST_STAGED_IMAGE} credits ↗</button>{state.stagedImage && <button onClick={() => setState(prev => ({...prev, stagedImage:null}))} className="w-full mt-3 text-xs text-black/45 hover:text-black">Try another style</button>}</div></div>}
+        {step === AppStep.STAGING && <div className="grid lg:grid-cols-[1.2fr_.8fr] gap-8"><div className="bg-white rounded-[2rem] p-4 md:p-6"><div className="flex items-center justify-between px-2 py-3"><div><p className="font-semibold">Room preview</p><p className="text-xs text-black/40">{state.stagedImage ? 'Your staged result' : 'Original photo'}</p></div><button onClick={() => setStep(AppStep.UPLOAD)} className="text-xs font-bold text-black/45 hover:text-black">Change photo</button></div><div className="relative rounded-[1.4rem] overflow-hidden bg-[#e9e8e2] aspect-[4/3]">{state.stagedImage ? <img src={state.stagedImage} className="w-full h-full object-cover" /> : state.originalImage && <img src={state.originalImage} className="w-full h-full object-cover" />}{isProcessing && <div className="absolute inset-0 bg-[#111]/70 backdrop-blur-sm flex flex-col items-center justify-center text-white text-center p-8"><div className="w-12 h-12 rounded-full border-2 border-[#d5fa62] border-t-transparent animate-spin mb-6" /><h3 className="text-xl font-semibold mb-2">Working on the details</h3><p className="text-sm text-white/55">{processingMessage}</p></div>}</div>{state.stagedImage && !isProcessing && <div className="mt-5 flex flex-col sm:flex-row gap-3"><button onClick={handleGenerateVideo} className="flex-1 bg-[#171914] text-white rounded-full py-4 font-bold text-sm hover:bg-black">Create cinematic tour · {COST_STAGED_VIDEO} credits ↗</button><a href={state.stagedImage} download="vp-stager-image.png" className="px-6 py-4 rounded-full border border-black/10 text-center text-sm font-bold">Download image ↓</a></div>}</div><div className="bg-white rounded-[2rem] p-6 md:p-8"><p className="text-xs tracking-[.18em] uppercase font-bold text-[#78805f] mb-2">01 / Choose a direction</p><h2 className="text-2xl font-semibold tracking-tight mb-2">What should it feel like?</h2><p className="text-xs text-black/45 mb-6">Choose a style. You can change it before generating.</p>{state.selectedStyle && !isChangingStyle ? (
+              <div className="rounded-2xl border border-[#d5fa62]/60 bg-[#f7f9ef] p-4">
+                <div className="flex items-center gap-3">
+                  <img onError={(e) => { const img = e.currentTarget; if (img.dataset.fallback) return; img.dataset.fallback = '1'; img.src = 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1200&q=80'; }} src={state.selectedStyle.thumbnail} alt={state.selectedStyle.name} className="w-16 h-16 rounded-xl object-cover" />
+                  <div className="min-w-0 flex-1"><p className="text-[10px] uppercase tracking-widest font-bold text-[#78805f] mb-1">Direction selected</p><p className="font-semibold">{state.selectedStyle.name}</p><p className="text-xs text-black/45">This style will be used for your staging.</p></div>
+                  <span className="text-lg font-bold text-[#687b37]">✓</span>
+                </div>
+                <button onClick={() => setIsChangingStyle(true)} className="mt-4 text-xs font-bold underline underline-offset-4">Change design direction</button>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3">{STAGING_STYLES.map(style=><StyleCard key={style.id} style={style} isSelected={state.selectedStyle?.id === style.id} onSelect={chooseStyle} />)}</div>
+                {state.selectedStyle && <button onClick={() => setIsChangingStyle(false)} className="w-full mt-3 text-xs font-bold text-black/50">Keep {state.selectedStyle.name} ↗</button>}
+              </>
+            )}<button onClick={handleGenerateStaging} disabled={!state.selectedStyle || isProcessing || !!state.stagedImage} className="w-full mt-7 bg-[#d5fa62] text-[#171914] rounded-full py-4 font-bold text-sm disabled:opacity-40 hover:bg-[#e3ff91] transition">Generate staging · {COST_STAGED_IMAGE} credits ↗</button>{state.stagedImage && <button onClick={() => setState(prev => ({...prev, stagedImage:null}))} className="w-full mt-3 text-xs text-black/45 hover:text-black">Try another style</button>}</div></div>}
         {(step === AppStep.VIDEO_GEN || step === AppStep.PREVIEW) && <div className="max-w-5xl mx-auto bg-white rounded-[2rem] p-5 md:p-8"><div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6"><div><p className="text-xs tracking-[.18em] uppercase font-bold text-[#78805f] mb-2">02 / Your property film</p><h2 className="text-3xl font-semibold tracking-tight">{step === AppStep.PREVIEW ? 'Ready for its close-up.' : 'Rendering the reveal…'}</h2></div><button onClick={() => setStep(AppStep.STAGING)} className="text-xs font-bold text-black/45">← Back to image</button></div><div className="aspect-video rounded-[1.4rem] bg-[#171914] overflow-hidden flex items-center justify-center">{step === AppStep.VIDEO_GEN ? <div className="text-center text-white p-8"><div className="w-14 h-14 rounded-full border-2 border-[#d5fa62] border-t-transparent animate-spin mx-auto mb-6" /><p className="text-xl font-semibold mb-2">A little cinematic magic.</p><p className="text-sm text-white/45">{processingMessage}</p></div> : state.stagedVideoUrl ? <video src={state.stagedVideoUrl} controls autoPlay loop className="w-full h-full object-cover" /> : null}</div>{step === AppStep.PREVIEW && <div className="flex flex-col sm:flex-row gap-3 mt-6"><a href={state.stagedVideoUrl || '#'} download="VP-Stager-Tour.mp4" className="bg-[#171914] text-white rounded-full py-4 px-8 text-center text-sm font-bold">Download video ↓</a><button onClick={resetProject} className="border border-black/10 rounded-full py-4 px-8 text-sm font-bold">Create another project ↗</button></div>}</div>}
       </div>
     </section>
