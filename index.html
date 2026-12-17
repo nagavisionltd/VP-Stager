@@ -15,7 +15,11 @@
       html { scroll-behavior: smooth; }
       body { margin: 0; overflow-x: hidden; font-family: 'DM Sans', sans-serif; background: #10110f; -webkit-font-smoothing: antialiased; }
       button, a { -webkit-tap-highlight-color: transparent; }
-      button { cursor: pointer; touch-action: manipulation; }\n      :focus-visible { outline: 2px solid #d5fa62; outline-offset: 3px; }\n      img { max-width: 100%; }\n      .snap-x { overscroll-behavior-x: contain; scroll-padding-inline: 1.25rem; -webkit-overflow-scrolling: touch; }\n      @media (max-width: 639px) { body { padding-bottom: env(safe-area-inset-bottom); } }
+      button { cursor: pointer; touch-action: manipulation; }
+      :focus-visible { outline: 2px solid #d5fa62; outline-offset: 3px; }
+      img { max-width: 100%; }
+      .snap-x { overscroll-behavior-x: contain; scroll-padding-inline: 1.25rem; -webkit-overflow-scrolling: touch; }
+      @media (max-width: 639px) { body { padding-bottom: env(safe-area-inset-bottom); } }
       ::selection { background: #d5fa62; color: #171914; }
       .font-display { font-family: 'Manrope', sans-serif; }
 
@@ -26,7 +30,8 @@
       .snap-x::-webkit-scrollbar { height: 6px; }
       .snap-x::-webkit-scrollbar-track { background: rgba(255,255,255,.08); border-radius: 99px; }
       .snap-x::-webkit-scrollbar-thumb { background: rgba(213,250,98,.45); border-radius: 99px; }
-      @media (max-width: 639px) { [data-reveal] { transition-duration: .4s; } .snap-x::-webkit-scrollbar { height: 3px; } }\n      @media (prefers-reduced-motion: reduce) {
+      @media (max-width: 639px) { [data-reveal] { transition-duration: .4s; } .snap-x::-webkit-scrollbar { height: 3px; } }
+      @media (prefers-reduced-motion: reduce) {
         html { scroll-behavior: auto; }
         [data-reveal] { opacity: 1; transform: none; transition: none; }
       }
