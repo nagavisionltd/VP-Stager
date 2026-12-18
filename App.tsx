@@ -25,7 +25,7 @@ const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1600210492486-724fe5c6
 type SafeImageProps = React.ImgHTMLAttributes<HTMLImageElement>;
 const SafeImage: React.FC<SafeImageProps> = ({ onError, loading = 'lazy', ...props }) => {
   const [failed, setFailed] = useState(false);
-  return <SafeImage {...props} loading={loading} onError={(event) => {
+  return <img {...props} loading={loading} onError={(event) => {
     onError?.(event);
     if (!failed && event.currentTarget.src !== FALLBACK_IMAGE) {
       setFailed(true);
@@ -45,6 +45,8 @@ const App: React.FC = () => {
   const [step, setStep] = useState<AppStep>(AppStep.LANDING);
   const [state, setState] = useState<StagingState>({ originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: readSavedStyle(), credits: INITIAL_CREDITS });
   const [isChangingStyle, setIsChangingStyle] = useState(false);
+  const [comparisonPosition, setComparisonPosition] = useState(50);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [processingMessage, setProcessingMessage] = useState('');
@@ -233,13 +235,37 @@ const App: React.FC = () => {
     </>
   );
 
+  const renderRoomComparison = (large = false) => {
+    if (!state.originalImage || !state.stagedImage) return null;
+    return (
+      <div className={large ? "w-full max-w-[min(94vw,1500px)] mx-auto" : "w-full"}>
+        <div className={`relative w-full overflow-hidden rounded-2xl bg-[#e9e8e2] aspect-[4/3] ${large ? "max-h-[78dvh]" : ""}`}>
+          <img src={state.stagedImage} alt="Staged room" className="absolute inset-0 w-full h-full object-contain md:object-cover select-none" draggable={false} />
+          <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - comparisonPosition}% 0 0)` }}>
+            <img src={state.originalImage} alt="Original room" className="absolute inset-0 w-full h-full object-contain md:object-cover select-none" draggable={false} />
+          </div>
+          <div className="absolute top-3 left-3 rounded-full bg-black/65 text-white text-[10px] font-bold tracking-wider uppercase px-3 py-2 backdrop-blur-sm">Before</div>
+          <div className="absolute top-3 right-3 rounded-full bg-black/65 text-white text-[10px] font-bold tracking-wider uppercase px-3 py-2 backdrop-blur-sm">After</div>
+          <div className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_12px_rgba(0,0,0,.35)] pointer-events-none" style={{ left: `${comparisonPosition}%` }}>
+            <div className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#d5fa62] border-[3px] border-white shadow-xl flex items-center justify-center text-[#171914] font-black">↔</div>
+          </div>
+          <input aria-label="Compare original and staged room" type="range" min="0" max="100" value={comparisonPosition} onChange={event => setComparisonPosition(Number(event.target.value))} className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize touch-pan-y" />
+        </div>
+        {!large && <div className="flex items-center justify-between gap-3 mt-3">
+          <p className="text-[11px] text-black/40">Drag the slider to compare</p>
+          <button onClick={() => setIsPreviewOpen(true)} className="rounded-full border border-black/10 px-4 py-2.5 text-xs font-bold hover:bg-black/5">Expand preview ⤢</button>
+        </div>}
+      </div>
+    );
+  };
+
   const renderWorkspace = () => (
     <section ref={workspaceRef} className="min-h-screen bg-[#f0efe9] text-[#171914] pt-24 md:pt-28 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-20">
       <div className="max-w-[1440px] mx-auto px-5 md:px-10">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10"><div><button onClick={resetProject} className="text-xs text-black/45 hover:text-black mb-5">← Back to home</button><p className="text-xs tracking-[.2em] uppercase font-bold text-[#78805f] mb-3">Your creative workspace</p><h1 className="text-4xl md:text-6xl tracking-[-.07em] font-semibold">{step === AppStep.PREVIEW ? 'Your tour is ready.' : step === AppStep.VIDEO_GEN ? 'Creating your tour…' : step === AppStep.UPLOAD ? 'Start with a space.' : 'Shape the space.'}</h1></div><div className="flex gap-2 overflow-x-auto pb-1">{['Upload','Design','Export'].map((label,i)=><div key={label} className={`flex items-center gap-2 px-4 py-2 rounded-full text-[10px] tracking-wider font-bold uppercase ${activeStep >= i+1 ? 'bg-[#171914] text-white' : 'bg-white text-black/35'}`}><span>{i+1}</span><span className="hidden sm:inline">{label}</span></div>)}</div></div>
         {error && <div className="mb-7 bg-red-50 border border-red-200 text-red-700 rounded-xl px-5 py-4 text-sm">{error}</div>}
         {step === AppStep.UPLOAD && <div className="grid lg:grid-cols-[1.1fr_.9fr] gap-8"><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-6 md:p-12 min-h-0 md:min-h-[480px] flex flex-col justify-center"><div className="w-14 h-14 rounded-2xl bg-[#eaf5ce] text-[#46552b] flex items-center justify-center text-2xl mb-8">↑</div><h2 className="text-3xl md:text-4xl tracking-[-.05em] font-semibold mb-3">Bring your room to life.</h2><p className="text-sm text-black/50 max-w-md leading-relaxed mb-9">Upload a well-lit photo of an empty room. Straight walls, clear corners and a level camera angle help create the best result.</p><button onClick={() => uploadRef.current?.click()} className="bg-[#171914] text-white rounded-full px-7 py-4 font-bold text-sm w-fit hover:bg-black">Choose a photo ↗</button><input ref={uploadRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFileUpload} className="hidden" /><p className="text-[10px] text-black/35 mt-5">JPG, PNG or WEBP · Up to 20MB</p></div><div className="rounded-[1.5rem] md:rounded-[2rem] overflow-hidden relative min-h-[240px] md:min-h-[380px]"><SafeImage src="https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1000&q=85" className="absolute inset-0 w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" /><div className="absolute bottom-8 left-8 text-white"><p className="text-[#d5fa62] text-[10px] tracking-[.2em] font-bold mb-2">A GOOD PHOTO MAKES ALL THE DIFFERENCE</p><p className="text-2xl font-semibold max-w-xs">Keep the architecture. Change the atmosphere.</p></div></div></div>}
-        {step === AppStep.STAGING && <div className="grid lg:grid-cols-[1.2fr_.8fr] gap-8"><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-3 md:p-6"><div className="flex items-center justify-between px-2 py-3"><div><p className="font-semibold">Room preview</p><p className="text-xs text-black/40">{state.stagedImage ? 'Your staged result' : 'Original photo'}</p></div><button onClick={() => setStep(AppStep.UPLOAD)} className="text-xs font-bold text-black/45 hover:text-black">Change photo</button></div><div className="relative rounded-[1.4rem] overflow-hidden bg-[#e9e8e2] aspect-[4/3]">{state.stagedImage ? <SafeImage src={state.stagedImage} className="w-full h-full object-cover" /> : state.originalImage && <SafeImage src={state.originalImage} className="w-full h-full object-cover" />}{isProcessing && <div className="absolute inset-0 bg-[#111]/70 backdrop-blur-sm flex flex-col items-center justify-center text-white text-center p-8"><div className="w-12 h-12 rounded-full border-2 border-[#d5fa62] border-t-transparent animate-spin mb-6" /><h3 className="text-xl font-semibold mb-2">Working on the details</h3><p className="text-sm text-white/55">{processingMessage}</p></div>}</div>{state.stagedImage && !isProcessing && <div className="mt-5 flex flex-col sm:flex-row gap-3"><button onClick={handleGenerateVideo} className="flex-1 bg-[#171914] text-white rounded-full py-4 font-bold text-sm hover:bg-black">Create cinematic tour · {COST_STAGED_VIDEO} credits ↗</button><a href={state.stagedImage} download="vp-stager-image.png" className="px-6 py-4 rounded-full border border-black/10 text-center text-sm font-bold">Download image ↓</a></div>}</div><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-5 md:p-8"><p className="text-xs tracking-[.18em] uppercase font-bold text-[#78805f] mb-2">01 / Choose a direction</p><h2 className="text-2xl font-semibold tracking-tight mb-2">What should it feel like?</h2><p className="text-xs text-black/45 mb-6">Choose a style. You can change it before generating.</p>{state.selectedStyle && !isChangingStyle ? (
+        {step === AppStep.STAGING && <div className="grid lg:grid-cols-[1.2fr_.8fr] gap-8"><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-3 md:p-6"><div className="flex items-center justify-between px-2 py-3"><div><p className="font-semibold">Room preview</p><p className="text-xs text-black/40">{state.stagedImage ? 'Your staged result' : 'Original photo'}</p></div><button onClick={() => setStep(AppStep.UPLOAD)} className="text-xs font-bold text-black/45 hover:text-black">Change photo</button></div><div className="relative rounded-[1.4rem] overflow-hidden bg-[#e9e8e2]">{state.stagedImage ? renderRoomComparison() : state.originalImage && <div className="aspect-[4/3]"><SafeImage src={state.originalImage} className="w-full h-full object-cover" /></div>}{isProcessing && <div className="absolute inset-0 bg-[#111]/70 backdrop-blur-sm flex flex-col items-center justify-center text-white text-center p-8"><div className="w-12 h-12 rounded-full border-2 border-[#d5fa62] border-t-transparent animate-spin mb-6" /><h3 className="text-xl font-semibold mb-2">Working on the details</h3><p className="text-sm text-white/55">{processingMessage}</p></div>}</div>{state.stagedImage && !isProcessing && <div className="mt-5 flex flex-col sm:flex-row gap-3"><button onClick={handleGenerateVideo} className="flex-1 bg-[#171914] text-white rounded-full py-4 font-bold text-sm hover:bg-black">Create cinematic tour · {COST_STAGED_VIDEO} credits ↗</button><a href={state.stagedImage} download="vp-stager-image.png" className="px-6 py-4 rounded-full border border-black/10 text-center text-sm font-bold">Download image ↓</a></div>}</div><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-5 md:p-8"><p className="text-xs tracking-[.18em] uppercase font-bold text-[#78805f] mb-2">01 / Choose a direction</p><h2 className="text-2xl font-semibold tracking-tight mb-2">What should it feel like?</h2><p className="text-xs text-black/45 mb-6">Choose a style. You can change it before generating.</p>{state.selectedStyle && !isChangingStyle ? (
               <div className="rounded-2xl border border-[#d5fa62]/60 bg-[#f7f9ef] p-4">
                 <div className="flex items-center gap-3">
                   <SafeImage src={state.selectedStyle.thumbnail} alt={state.selectedStyle.name} className="w-16 h-16 rounded-xl object-cover" />
@@ -260,6 +286,14 @@ const App: React.FC = () => {
   );
 
   return <div className="min-h-screen bg-[#10110f] font-sans">{renderHeader()}{step === AppStep.LANDING ? renderLanding() : renderWorkspace()}<footer className="bg-[#10110f] border-t border-white/10 text-white/40 py-10"><div className="max-w-[1440px] mx-auto px-5 md:px-10 flex flex-col md:flex-row justify-between gap-5 text-xs"><span className="text-white font-semibold tracking-tight">VP STAGER<span className="text-[#d5fa62]">.</span></span><span>Virtual staging for the way property is marketed now.</span><span>© 2026 VP-Stager · Privacy · Terms</span></div></footer>
+    {isPreviewOpen && state.stagedImage && state.originalImage && <div className="fixed inset-0 z-[120] bg-[#10110f]/95 backdrop-blur-xl flex flex-col justify-center px-3 py-4 md:p-8" onClick={() => setIsPreviewOpen(false)}>
+      <div className="flex items-center justify-between w-full max-w-[min(94vw,1500px)] mx-auto mb-3 text-white" onClick={event => event.stopPropagation()}>
+        <div><p className="text-[10px] uppercase tracking-[.2em] text-[#d5fa62] font-bold">Room transformation</p><p className="text-sm text-white/65">Drag to reveal the difference</p></div>
+        <button onClick={() => setIsPreviewOpen(false)} aria-label="Close expanded preview" className="w-11 h-11 rounded-full bg-white/10 text-white text-2xl">×</button>
+      </div>
+      <div onClick={event => event.stopPropagation()}>{renderRoomComparison(true)}</div>
+      <div className="w-full max-w-[min(94vw,1500px)] mx-auto flex items-center justify-between text-white/50 text-xs mt-4"><span>← Original</span><span>Staged result →</span></div>
+    </div>}
     {showPlanDialog && <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center p-4 md:p-5" onClick={() => setShowPlanDialog(false)}><div onClick={e => e.stopPropagation()} className="bg-[#f2f0e9] text-[#171914] rounded-[1.5rem] md:rounded-[2rem] p-6 md:p-10 max-w-md w-full max-h-[85dvh] overflow-y-auto shadow-2xl"><button onClick={() => setShowPlanDialog(false)} className="float-right text-2xl">×</button><p className="text-[10px] tracking-[.2em] uppercase font-black text-[#78805f] mb-4">Your next step</p><h3 className="text-3xl font-semibold tracking-[-.05em] mb-3">{selectedPlan} plan.</h3><p className="text-sm text-black/55 leading-relaxed mb-7">You’ve selected the {selectedPlan} plan. The subscription checkout and account activation will be connected when the billing service is configured.</p><div className="bg-white rounded-xl p-4 text-xs text-black/55 mb-7">Selected billing: <strong className="text-black">{billing}</strong><br />Plan: <strong className="text-black">{selectedPlan}</strong></div><button onClick={() => { setShowPlanDialog(false); startProject(); }} className="w-full bg-[#171914] text-white rounded-full py-4 font-bold text-sm">Try the workspace first ↗</button><p className="text-[10px] text-black/35 text-center mt-4">No payment has been taken.</p></div></div>}
   </div>;
 };
