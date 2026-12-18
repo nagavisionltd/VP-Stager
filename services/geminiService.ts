@@ -1,98 +1,64 @@
+async function apiJson<T>(url: string, body?: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: body === undefined ? "GET" : "POST",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result?.error || `Request failed (${response.status}).`);
+  return result as T;
+}
 
-import { GoogleGenAI } from "@google/genai";
-
-export class GeminiService {
-  /**
-   * Generates a virtually staged image by placing furniture into an empty room.
-   */
-  async generateStagedImage(base64Image: string, stylePrompt: string): Promise<string> {
-    // Instantiate GoogleGenAI right before the call to use the current process.env.API_KEY.
-    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-    const prompt = `Virtually stage this empty real estate room with high-quality interior design: ${stylePrompt}. Ensure the architectural structure of the room remains identical. The output should look like a professional real estate photograph.`;
-    
-    try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash-image',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                data: base64Image.split(',')[1],
-                mimeType: 'image/png',
-              },
-            },
-            {
-              text: prompt,
-            },
-          ],
-        },
-      });
-
-      // Iterate through parts to find the image, as the model may return text descriptions as well.
-      for (const part of response.candidates[0].content.parts) {
-        if (part.inlineData) {
-          return `data:image/png;base64,${part.inlineData.data}`;
-        }
-      }
-      throw new Error("No image data returned from model");
-    } catch (error) {
-      console.error("Error generating staged image:", error);
-      throw error;
-    }
+export class OpenRouterService {
+  async generateStagedImage(imageDataUrl: string, styleId: string): Promise<string> {
+    const result = await apiJson<{ imageDataUrl?: string; imageUrl?: string }>("/api/stage", {
+      imageDataUrl,
+      styleId,
+    });
+    if (result.imageDataUrl) return result.imageDataUrl;
+    if (result.imageUrl) return result.imageUrl;
+    throw new Error("The image service returned no image.");
   }
 
-  /**
-   * Generates a video tour from the staged image using the Veo model.
-   */
-  async generateStagedVideo(base64Image: string, prompt: string): Promise<string> {
-    // Instantiate GoogleGenAI right before the call to use the current process.env.API_KEY.
-    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-    
-    try {
-      let operation = await ai.models.generateVideos({
-        model: 'veo-3.1-fast-generate-preview',
-        prompt: `Create a cinematic, slow-panning video tour of this virtually staged room. ${prompt}. Subtle movements of light and shadows, slow camera rotation to showcase the space. High definition, professional real estate cinematography.`,
-        image: {
-          imageBytes: base64Image.split(',')[1],
-          mimeType: 'image/png',
-        },
-        config: {
-          numberOfVideos: 1,
-          resolution: '1080p',
-          aspectRatio: '16:9'
+  async generateStagedVideo(imageDataUrl: string, resolution: "720p" | "1080p" | "4k" = "720p"): Promise<string> {
+    const { id } = await apiJson<{ id: string }>("/api/video", { imageDataUrl, resolution });
+    const deadline = Date.now() + 6 * 60 * 1000;
+
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 8000));
+      const status = await apiJson<{ status?: string; error?: string | null }>(`/api/video/${encodeURIComponent(id)}`);
+      const current = (status.status || "").toLowerCase();
+      if (current === "failed" || current === "cancelled" || current === "expired") {
+        throw new Error(status.error || "Video generation failed. Please try again.");
+      }
+      if (current === "completed" || current === "succeeded" || current === "success") {
+        const response = await fetch(`/api/video/${encodeURIComponent(id)}?download=1`);
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(result?.error || "Video download failed.");
         }
-      });
-
-      // Polling for video generation completion.
-      while (!operation.done) {
-        await new Promise(resolve => setTimeout(resolve, 10000));
-        operation = await ai.operations.getVideosOperation({ operation: operation });
+        return URL.createObjectURL(await response.blob());
       }
-
-      const downloadLink = operation.response?.generatedVideos?.[0]?.video?.uri;
-      if (!downloadLink) throw new Error("Video generation failed");
-
-      // Appending the API key to the fetch request as required for Veo video downloads.
-      const videoResponse = await fetch(`${downloadLink}&key=${process.env.API_KEY}`);
-      if (!videoResponse.ok) {
-        const errorBody = await videoResponse.text();
-        if (errorBody.includes("Requested entity was not found")) {
-            throw new Error("KEY_RESET");
-        }
-        throw new Error("Failed to fetch video file.");
-      }
-      
-      const blob = await videoResponse.blob();
-      return URL.createObjectURL(blob);
-    } catch (error: any) {
-      // Catch specific errors that signal an invalid or missing API key session.
-      if (error.message?.includes("Requested entity was not found") || error.message === "KEY_RESET") {
-        throw new Error("KEY_RESET");
-      }
-      console.error("Error generating staged video:", error);
-      throw error;
     }
+    throw new Error("Video generation is taking too long. Please try again later.");
   }
 }
 
+// Compatibility wrapper for old App.tsx interface
+export class GeminiService {
+  async generateStagedImage(base64Image: string, stylePrompt: string): Promise<string> {
+    // Extract styleId from promptSuffix or use default
+    const styleId = stylePrompt.includes('minimalist') ? 'modern' : 
+                    stylePrompt.includes('Scandinavian') ? 'scandinavian' :
+                    stylePrompt.includes('industrial') ? 'industrial' :
+                    stylePrompt.includes('traditional') ? 'traditional' : 'bohemian';
+    return openRouterService.generateStagedImage(base64Image, styleId);
+  }
+
+  async generateStagedVideo(base64Image: string, prompt: string): Promise<string> {
+    return openRouterService.generateStagedVideo(base64Image, "720p");
+  }
+}
+
+export const openRouterService = new OpenRouterService();
 export const geminiService = new GeminiService();

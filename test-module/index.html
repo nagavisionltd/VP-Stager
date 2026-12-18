@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Module Test</title>
+</head>
+<body>
+  <div id="root">Test</div>
+  <script type="module">
+    console.log('Module executing!');
+    const root = document.getElementById('root');
+    console.log('Root:', root);
+    root.textContent = 'Module executed!';
+  </script>
+</body>
+</html>
