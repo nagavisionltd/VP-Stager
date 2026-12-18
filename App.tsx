@@ -66,6 +66,13 @@ const App: React.FC = () => {
   }, [state.selectedStyle]);
 
   useEffect(() => {
+    if (!isPreviewOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsPreviewOpen(false); };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [isPreviewOpen]);
+
+  useEffect(() => {
     const nodes = document.querySelectorAll<HTMLElement>('[data-reveal]');
     if (!('IntersectionObserver' in window)) {
       nodes.forEach(node => node.classList.add('is-visible'));
@@ -104,6 +111,7 @@ const App: React.FC = () => {
     const reader = new FileReader();
     reader.onloadend = () => {
       setState(prev => ({ ...prev, originalImage: reader.result as string, stagedImage: null, stagedVideoUrl: null }));
+      setComparisonPosition(50); setIsPreviewOpen(false);
       setStep(AppStep.STAGING);
       setError(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -120,6 +128,7 @@ const App: React.FC = () => {
     try {
       const result = await geminiService.generateStagedImage(state.originalImage, state.selectedStyle.promptSuffix);
       setState(prev => ({ ...prev, stagedImage: result, credits: prev.credits - COST_STAGED_IMAGE }));
+      setComparisonPosition(50);
     } catch (err) {
       setError('We couldn’t create that staging just yet. Check your connection and try again.');
     } finally { setIsProcessing(false); }
@@ -145,7 +154,7 @@ const App: React.FC = () => {
 
   const resetProject = () => {
     setState(prev => ({ ...prev, originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: null })); setIsChangingStyle(false);
-    setStep(AppStep.LANDING); setError(null); window.scrollTo({ top: 0, behavior: 'smooth' });
+    setStep(AppStep.LANDING); setError(null); setIsPreviewOpen(false); setComparisonPosition(50); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const selectPlan = (name: string) => { setSelectedPlan(name); setShowPlanDialog(true); };
@@ -251,9 +260,14 @@ const App: React.FC = () => {
           </div>
           <input aria-label="Compare original and staged room" type="range" min="0" max="100" value={comparisonPosition} onChange={event => setComparisonPosition(Number(event.target.value))} className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize touch-pan-y" />
         </div>
+        <div className="flex items-center gap-3 mt-3 px-1">
+          <span className="text-[10px] font-bold text-black/45 uppercase">Before</span>
+          <input aria-label="Adjust before and after comparison" type="range" min="0" max="100" value={comparisonPosition} onChange={event => setComparisonPosition(Number(event.target.value))} className="w-full h-2 accent-[#71833e] cursor-ew-resize" />
+          <span className="text-[10px] font-bold text-black/45 uppercase">After</span>
+        </div>
         {!large && <div className="flex items-center justify-between gap-3 mt-3">
-          <p className="text-[11px] text-black/40">Drag the slider to compare</p>
-          <button onClick={() => setIsPreviewOpen(true)} className="rounded-full border border-black/10 px-4 py-2.5 text-xs font-bold hover:bg-black/5">Expand preview ⤢</button>
+          <p className="text-[11px] text-black/40">Slide to compare · tap to expand</p>
+          <button onClick={() => setIsPreviewOpen(true)} className="rounded-full border border-black/10 px-4 py-2.5 text-xs font-bold hover:bg-black/5">Full screen ⤢</button>
         </div>}
       </div>
     );
