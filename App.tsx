@@ -1,553 +1,315 @@
-
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppStep, StagingStyle, StagingState } from './types';
 import { STAGING_STYLES, INITIAL_CREDITS, COST_STAGED_IMAGE, COST_STAGED_VIDEO } from './constants';
 import { geminiService } from './services/geminiService';
 import { Navigation } from './components/Navigation';
 import { StyleCard } from './components/StyleCard';
 
+type Plan = { name: string; price: string; cadence: string; description: string; features: string[]; featured?: boolean; tag?: string };
+const PLANS: Plan[] = [
+  { name: 'Starter', price: 'Free', cadence: 'forever', description: 'Explore the possibilities.', features: ['3 staged images to try', 'Essential design styles', 'Standard resolution', 'Personal projects'] },
+  { name: 'Professional', price: '$29', cadence: '/ month', description: 'For agents who want every listing to shine.', features: ['50 staging credits / month', 'HD image exports', 'Cinematic video tours', 'No VP-Stager watermark', 'Commercial usage'], featured: true, tag: 'MOST POPULAR' },
+  { name: 'Agency', price: '$79', cadence: '/ month', description: 'A faster visual engine for busy teams.', features: ['200 staging credits / month', 'Priority generation queue', 'Brand colours & watermark', 'Team-ready project library', 'Client-ready share links'] },
+  { name: 'Enterprise', price: '$199', cadence: '/ month', description: 'More control for high-volume businesses.', features: ['Custom monthly credit allowance', 'Advanced brand controls', 'Priority support', 'Multi-user workspace', 'Dedicated onboarding'] }
+];
+
+const SHOWCASE = [
+  { title: 'The warm minimal', type: 'LIVING ROOM', image: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1100&q=85', style: 'modern' },
+  { title: 'Soft Scandinavian', type: 'BEDROOM', image: 'https://images.unsplash.com/photo-1598928506311-c55ded91a20c?auto=format&fit=crop&w=1100&q=85', style: 'scandinavian' },
+  { title: 'Urban character', type: 'OPEN PLAN', image: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1100&q=85', style: 'industrial' },
+  { title: 'Collected & considered', type: 'DINING', image: 'https://images.unsplash.com/photo-1600210492493-0946911123ea?auto=format&fit=crop&w=1100&q=85', style: 'bohemian' }
+];
+
+
+const FALLBACK_IMAGE = 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1200&q=80';
+type SafeImageProps = React.ImgHTMLAttributes<HTMLImageElement>;
+const SafeImage: React.FC<SafeImageProps> = ({ onError, loading = 'lazy', ...props }) => {
+  const [failed, setFailed] = useState(false);
+  return <img {...props} loading={loading} onError={(event) => {
+    onError?.(event);
+    if (!failed && event.currentTarget.src !== FALLBACK_IMAGE) {
+      setFailed(true);
+      event.currentTarget.src = FALLBACK_IMAGE;
+    } else if (failed) event.currentTarget.style.visibility = 'hidden';
+  }} />;
+};
+
+const readSavedStyle = (): StagingStyle | null => {
+  try {
+    const savedId = window.localStorage.getItem('vp-stager:selected-style');
+    return savedId ? STAGING_STYLES.find(style => style.id === savedId) ?? null : null;
+  } catch { return null; }
+};
+
 const App: React.FC = () => {
   const [step, setStep] = useState<AppStep>(AppStep.LANDING);
-  const [state, setState] = useState<StagingState>({
-    originalImage: null,
-    stagedImage: null,
-    stagedVideoUrl: null,
-    selectedStyle: null,
-    credits: INITIAL_CREDITS,
-  });
+  const [state, setState] = useState<StagingState>({ originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: readSavedStyle(), credits: INITIAL_CREDITS });
+  const [isChangingStyle, setIsChangingStyle] = useState(false);
+  const [comparisonPosition, setComparisonPosition] = useState(50);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [processingMessage, setProcessingMessage] = useState("");
-  const [activeCarouselIndex, setActiveCarouselIndex] = useState(0);
-  const [showOnboarding, setShowOnboarding] = useState(false);
-  const [onboardingStep, setOnboardingStep] = useState(0);
-  
-  // Ref for scrolling to result
-  const resultRef = useRef<HTMLDivElement>(null);
-
-  const SHOWCASE_IMAGES = [
-    { label: 'Modern Living', styleId: 'modern', url: 'https://images.unsplash.com/photo-1567016432779-094069958ad5?auto=format&fit=crop&q=80&w=800' },
-    { label: 'Scandinavian Bedroom', styleId: 'scandinavian', url: 'https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?auto=format&fit=crop&q=80&w=800' },
-    { label: 'Boho Workspace', styleId: 'bohemian', url: 'https://images.unsplash.com/photo-1517705008128-361805f42e86?auto=format&fit=crop&q=80&w=800' },
-    { label: 'Industrial Urban', styleId: 'industrial', url: 'https://images.unsplash.com/photo-1515549832467-8783363e19b6?auto=format&fit=crop&q=80&w=800' },
-    { label: 'Classic Library', styleId: 'traditional', url: 'https://images.unsplash.com/photo-1507089947368-19c1da9775ae?auto=format&fit=crop&q=80&w=800' },
-    { label: 'Minimal Lounge', styleId: 'modern', url: 'https://images.unsplash.com/photo-1493663284031-b7e3aefcae8e?auto=format&fit=crop&q=80&w=800' },
-  ];
-
-  const ITEMS_PER_VIEW = 3;
-  const MAX_INDEX = Math.max(0, SHOWCASE_IMAGES.length - ITEMS_PER_VIEW);
-
-  // Initialize onboarding check
-  useEffect(() => {
-    const hasSeenOnboarding = localStorage.getItem('stagedai_onboarding_seen');
-    if (!hasSeenOnboarding) {
-      setShowOnboarding(true);
-    }
-  }, []);
-
-  // Auto-play for carousel
-  useEffect(() => {
-    if (step === AppStep.LANDING) {
-      const timer = setInterval(() => {
-        setActiveCarouselIndex((prev) => (prev >= MAX_INDEX ? 0 : prev + 1));
-      }, 7000);
-      return () => clearInterval(timer);
-    }
-  }, [step, MAX_INDEX]);
+  const [processingMessage, setProcessingMessage] = useState('');
+  const [selectedPlan, setSelectedPlan] = useState('Professional');
+  const [billing, setBilling] = useState<'monthly' | 'yearly'>('monthly');
+  const [showPlanDialog, setShowPlanDialog] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const uploadRef = useRef<HTMLInputElement>(null);
+  const pricingRef = useRef<HTMLElement>(null);
+  const workspaceRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (state.stagedImage && !isProcessing && resultRef.current) {
-      resultRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    try {
+      if (state.selectedStyle) window.localStorage.setItem('vp-stager:selected-style', state.selectedStyle.id);
+      else window.localStorage.removeItem('vp-stager:selected-style');
+    } catch { /* Storage may be unavailable in private browsing. */ }
+  }, [state.selectedStyle]);
+
+  useEffect(() => {
+    if (!isPreviewOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setIsPreviewOpen(false); };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [isPreviewOpen]);
+
+  useEffect(() => {
+    const nodes = document.querySelectorAll<HTMLElement>('[data-reveal]');
+    if (!('IntersectionObserver' in window)) {
+      nodes.forEach(node => node.classList.add('is-visible'));
+      return;
     }
-  }, [state.stagedImage, isProcessing]);
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    nodes.forEach(node => observer.observe(node));
+    return () => observer.disconnect();
+  }, [step]);
+
+  const activeStep = useMemo(() => {
+    if (step === AppStep.UPLOAD) return 1;
+    if (step === AppStep.STAGING) return 2;
+    if (step === AppStep.VIDEO_GEN || step === AppStep.PREVIEW) return 3;
+    return 0;
+  }, [step]);
+
+  const startProject = () => {
+    setError(null);
+    setStep(AppStep.UPLOAD);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setState(prev => ({ ...prev, originalImage: reader.result as string, stagedImage: null }));
-        setStep(AppStep.STAGING);
-      };
-      reader.readAsDataURL(file);
-    }
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setError('Please choose a JPG, PNG or WEBP image.'); return; }
+    if (file.size > 20 * 1024 * 1024) { setError('Your image is over 20MB. Choose a smaller file for a smoother upload.'); return; }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setState(prev => ({ ...prev, originalImage: reader.result as string, stagedImage: null, stagedVideoUrl: null }));
+      setComparisonPosition(50); setIsPreviewOpen(false);
+      setStep(AppStep.STAGING);
+      setError(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    reader.readAsDataURL(file);
   };
 
-  const handleUseStyleFromCarousel = (styleId: string) => {
-    const style = STAGING_STYLES.find(s => s.id === styleId);
-    if (style) {
-      setState(prev => ({ ...prev, selectedStyle: style }));
-      setStep(AppStep.UPLOAD);
-    }
-  };
+  const chooseStyle = (style: StagingStyle) => { setState(prev => ({ ...prev, selectedStyle: style })); setIsChangingStyle(false); };
 
   const handleGenerateStaging = async () => {
-    if (!state.originalImage || !state.selectedStyle) return;
-    if (state.credits < COST_STAGED_IMAGE) {
-      setError("Insufficient credits for staging.");
-      return;
-    }
-
-    setIsProcessing(true);
-    setProcessingMessage("AI is analyzing room architecture and placing furniture...");
-    setError(null);
-
+    if (!state.originalImage || !state.selectedStyle) { setError('Choose a design direction to continue.'); return; }
+    if (state.credits < COST_STAGED_IMAGE) { setError('You need more credits to stage this room. Choose a plan to continue.'); return; }
+    setIsProcessing(true); setProcessingMessage('Reading the room, preserving its architecture and placing the details…'); setError(null);
     try {
-      const result = await geminiService.generateStagedImage(
-        state.originalImage, 
-        state.selectedStyle.promptSuffix
-      );
-      setState(prev => ({ 
-        ...prev, 
-        stagedImage: result,
-        credits: prev.credits - COST_STAGED_IMAGE 
-      }));
-      setIsProcessing(false);
-    } catch (err: any) {
-      setError("Failed to generate staged image. Please try again.");
-      setIsProcessing(false);
-    }
+      const result = await geminiService.generateStagedImage(state.originalImage, state.selectedStyle.promptSuffix);
+      setState(prev => ({ ...prev, stagedImage: result, credits: prev.credits - COST_STAGED_IMAGE }));
+      setComparisonPosition(50);
+    } catch (err) {
+      setError('We couldn’t create that staging just yet. Check your connection and try again.');
+    } finally { setIsProcessing(false); }
   };
 
   const handleGenerateVideo = async () => {
     if (!state.stagedImage || !state.selectedStyle) return;
-    
-    const hasKey = await window.aistudio.hasSelectedApiKey();
-    if (!hasKey) {
-      await window.aistudio.openSelectKey();
-    }
-
-    if (state.credits < COST_STAGED_VIDEO) {
-      setError("Insufficient credits for video generation.");
-      return;
-    }
-
-    setIsProcessing(true);
-    setProcessingMessage("Rendering cinematic video tour... (this may take 1-2 minutes)");
-    setStep(AppStep.VIDEO_GEN);
-
     try {
-      const videoUrl = await geminiService.generateStagedVideo(
-        state.stagedImage,
-        state.selectedStyle.promptSuffix
-      );
-      setState(prev => ({ 
-        ...prev, 
-        stagedVideoUrl: videoUrl,
-        credits: prev.credits - COST_STAGED_VIDEO 
-      }));
+      const hasKey = await window.aistudio.hasSelectedApiKey();
+      if (!hasKey) await window.aistudio.openSelectKey();
+    } catch { /* The connected runtime can supply the key without the AI Studio picker. */ }
+    if (state.credits < COST_STAGED_VIDEO) { setError('You need more credits for a cinematic tour. Choose a plan to continue.'); return; }
+    setIsProcessing(true); setStep(AppStep.VIDEO_GEN); setProcessingMessage('Building a cinematic walkthrough. This can take a little while…');
+    try {
+      const videoUrl = await geminiService.generateStagedVideo(state.stagedImage, state.selectedStyle.promptSuffix);
+      setState(prev => ({ ...prev, stagedVideoUrl: videoUrl, credits: prev.credits - COST_STAGED_VIDEO }));
       setStep(AppStep.PREVIEW);
-      setIsProcessing(false);
     } catch (err: any) {
-      if (err.message === "KEY_RESET") {
-        setError("API Key session expired or billing not configured. Please select a key from a paid project.");
-        await window.aistudio.openSelectKey();
-      } else {
-        setError("Video generation failed. Please try again.");
-      }
+      setError(err?.message === 'KEY_RESET' ? 'The video service needs its API key refreshed.' : 'The video render didn’t finish. Your staged image is safe — try again.');
       setStep(AppStep.STAGING);
-      setIsProcessing(false);
-    }
+    } finally { setIsProcessing(false); }
   };
 
-  const handleReset = () => {
-    setState(prev => ({
-      ...prev,
-      originalImage: null,
-      stagedImage: null,
-      stagedVideoUrl: null,
-      selectedStyle: null,
-    }));
-    setStep(AppStep.LANDING);
-    setError(null);
+  const resetProject = () => {
+    setState(prev => ({ ...prev, originalImage: null, stagedImage: null, stagedVideoUrl: null, selectedStyle: null })); setIsChangingStyle(false);
+    setStep(AppStep.LANDING); setError(null); setIsPreviewOpen(false); setComparisonPosition(50); window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const closeOnboarding = () => {
-    setShowOnboarding(false);
-    localStorage.setItem('stagedai_onboarding_seen', 'true');
-  };
+  const selectPlan = (name: string) => { setSelectedPlan(name); setShowPlanDialog(true); };
+  const scrollToPricing = () => pricingRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
-  const ONBOARDING_STEPS = [
-    { title: "Welcome to StagedAI", content: "Let's show you how to transform an empty room into a beautifully staged masterpiece in seconds.", button: "Next" },
-    { title: "Step 1: Upload Your Room", content: "Start by uploading a high-quality photo of an empty space. Our AI respects the original architecture.", button: "Got it" },
-    { title: "Step 2: Choose a Style", content: "Select from our curated design styles—from Modern Minimalist to Boho Chic—to match your listing's vibe.", button: "Almost there" },
-    { title: "Step 3: Generate & Tour", content: "Apply staging to see the result, then generate a cinematic 4K video tour to blow your clients away.", button: "Start Staging" }
-  ];
-
-  return (
-    <div className="min-h-screen pt-24 pb-12 px-6">
-      <Navigation credits={state.credits} onReset={handleReset} />
-
-      {/* Onboarding Overlay */}
-      {showOnboarding && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/60 backdrop-blur-md animate-in fade-in duration-300">
-          <div className="bg-white rounded-[2rem] shadow-2xl max-w-lg w-full p-10 relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-full h-2 bg-gray-100">
-              <div 
-                className="h-full bg-indigo-600 transition-all duration-500" 
-                style={{ width: `${((onboardingStep + 1) / ONBOARDING_STEPS.length) * 100}%` }}
-              />
-            </div>
-            
-            <button 
-              onClick={closeOnboarding}
-              className="absolute top-6 right-6 text-gray-400 hover:text-black"
-            >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"/></svg>
-            </button>
-
-            <div className="mb-8">
-              <div className="w-16 h-16 bg-indigo-50 rounded-2xl flex items-center justify-center text-indigo-600 mb-6">
-                {onboardingStep === 0 && <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"/></svg>}
-                {onboardingStep === 1 && <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>}
-                {onboardingStep === 2 && <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>}
-                {onboardingStep === 3 && <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>}
-              </div>
-              <h2 className="text-3xl font-display font-bold text-gray-900 mb-4">{ONBOARDING_STEPS[onboardingStep].title}</h2>
-              <p className="text-gray-600 text-lg leading-relaxed">{ONBOARDING_STEPS[onboardingStep].content}</p>
-            </div>
-
-            <button 
-              onClick={() => onboardingStep < ONBOARDING_STEPS.length - 1 ? setOnboardingStep(prev => prev + 1) : closeOnboarding()}
-              className="w-full py-4 bg-black text-white rounded-xl font-bold text-lg hover:bg-gray-800 transition-all shadow-lg"
-            >
-              {ONBOARDING_STEPS[onboardingStep].button}
-            </button>
-          </div>
+  const renderHeader = () => (
+    <header className="fixed top-0 inset-x-0 z-50 border-b border-white/10 bg-[#10110f]/85 backdrop-blur-2xl">
+      <div className="max-w-[1440px] mx-auto px-5 md:px-10 h-16 md:h-[76px] flex items-center justify-between">
+        <button onClick={resetProject} className="flex items-center gap-3 group" aria-label="VP-Stager home">
+          <span className="w-10 h-10 rounded-xl bg-[#d5fa62] text-[#171914] flex items-center justify-center font-black text-lg tracking-tighter shadow-[0_0_30px_rgba(213,250,98,.16)]">VP</span>
+          <span className="text-white font-semibold tracking-[-.04em] text-xl">STAGER<span className="text-[#d5fa62]">.</span></span>
+        </button>
+        <nav className="hidden lg:flex items-center gap-9 text-[13px] font-medium text-white/60">
+          <a href="#how-it-works" className="hover:text-white transition">How it works</a>
+          <a href="#showcase" className="hover:text-white transition">Showcase</a>
+          <button onClick={scrollToPricing} className="hover:text-white transition">Pricing</button>
+          <a href="#faq" className="hover:text-white transition">FAQ</a>
+        </nav>
+        <div className="hidden md:flex items-center gap-5">
+          {step !== AppStep.LANDING && <span className="text-xs text-white/45">{state.credits.toLocaleString()} demo credits</span>}
+          <button onClick={startProject} className="bg-[#d5fa62] hover:bg-[#e2ff8c] text-[#171914] px-5 py-3 rounded-full text-[13px] font-bold transition-all hover:-translate-y-0.5">Start staging <span className="ml-2">↗</span></button>
         </div>
-      )}
-
-      <main className="max-w-7xl mx-auto">
-        {error && (
-          <div className="mb-8 p-4 bg-red-50 border border-red-100 text-red-600 rounded-xl flex items-center">
-            <svg className="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            {error}
-          </div>
-        )}
-
-        {step === AppStep.LANDING && (
-          <div className="flex flex-col items-center">
-            <div className="flex flex-col items-center justify-center text-center py-20 w-full">
-              <div className="inline-block px-4 py-1.5 mb-6 text-sm font-semibold tracking-wide text-indigo-600 uppercase bg-indigo-50 rounded-full">
-                Professional Real Estate Tools
-              </div>
-              <h1 className="text-6xl md:text-7xl font-display font-bold text-gray-900 mb-6 leading-tight max-w-4xl">
-                Virtual Staging <br />
-                <span className="bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-purple-600">Reimagined</span>
-              </h1>
-              <p className="text-xl text-gray-600 mb-12 max-w-2xl leading-relaxed">
-                Transform empty listings into high-converting visual experiences. 
-                Our AI creates realistic furniture staging and cinematic video tours in minutes.
-              </p>
-              <div className="flex items-center space-x-4">
-                <button 
-                  onClick={() => setStep(AppStep.UPLOAD)}
-                  className="px-10 py-5 bg-black text-white rounded-full font-bold text-lg hover:bg-gray-800 transition-all shadow-xl hover:shadow-2xl hover:-translate-y-1"
-                >
-                  Start New Project
-                </button>
-                <button 
-                  onClick={() => { setShowOnboarding(true); setOnboardingStep(0); }}
-                  className="px-10 py-5 bg-white border border-gray-200 text-gray-700 rounded-full font-bold text-lg hover:bg-gray-50 transition-all shadow-sm"
-                >
-                  How it Works
-                </button>
-              </div>
-            </div>
-
-            {/* Enhanced Showcase Image Carousel - 3 Column Layout */}
-            <div className="w-full mb-32 relative group">
-              <div className="flex items-center justify-between mb-8 px-2">
-                <div>
-                  <h2 className="text-3xl font-display font-bold mb-1">Staging Gallery</h2>
-                  <p className="text-gray-400 text-sm">Select a style to start with an instant design template.</p>
-                </div>
-                <div className="flex space-x-3">
-                   <button 
-                    onClick={() => setActiveCarouselIndex((prev) => (prev === 0 ? MAX_INDEX : prev - 1))}
-                    className="p-3 rounded-full border border-gray-200 hover:bg-black hover:text-white transition-all shadow-sm bg-white focus:outline-none"
-                   >
-                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"/></svg>
-                   </button>
-                   <button 
-                    onClick={() => setActiveCarouselIndex((prev) => (prev >= MAX_INDEX ? 0 : prev + 1))}
-                    className="p-3 rounded-full border border-gray-200 hover:bg-black hover:text-white transition-all shadow-sm bg-white focus:outline-none"
-                   >
-                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"/></svg>
-                   </button>
-                </div>
-              </div>
-
-              <div className="overflow-hidden w-full rounded-3xl">
-                <div 
-                  className="flex transition-transform duration-1000 ease-[cubic-bezier(0.23,1,0.32,1)]"
-                  style={{ transform: `translateX(-${activeCarouselIndex * (100 / ITEMS_PER_VIEW)}%)` }}
-                >
-                  {SHOWCASE_IMAGES.map((img, i) => (
-                    <div 
-                      key={i} 
-                      className="px-4 flex-shrink-0 w-full md:w-1/3"
-                    >
-                      <div className="group/card relative aspect-[3/4] bg-gray-100 rounded-[2.5rem] overflow-hidden shadow-lg border border-gray-100 transition-all duration-500 hover:shadow-2xl hover:-translate-y-2">
-                        <img src={img.url} alt={img.label} className="w-full h-full object-cover transition-transform duration-1000 group-hover/card:scale-110" />
-                        
-                        {/* Elegant Gradient Overlay */}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-80 group-hover/card:opacity-100 transition-opacity duration-500"></div>
-                        
-                        <div className="absolute inset-x-0 bottom-0 p-8 flex flex-col items-start translate-y-4 group-hover/card:translate-y-0 transition-transform duration-500">
-                          <span className="text-indigo-400 font-bold text-[10px] tracking-[0.2em] uppercase mb-1">Inspiration</span>
-                          <h3 className="text-2xl font-display font-bold text-white mb-5">{img.label}</h3>
-                          
-                          <button 
-                            onClick={() => handleUseStyleFromCarousel(img.styleId)}
-                            className="w-full py-4 bg-white text-black rounded-2xl font-bold text-sm hover:bg-indigo-600 hover:text-white transition-all shadow-xl flex items-center justify-center group/btn"
-                          >
-                            Use This Style
-                            <svg className="w-4 h-4 ml-2 group-hover/btn:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              
-              {/* Refined Dots Indicator */}
-              <div className="flex justify-center mt-10 space-x-3">
-                {Array.from({ length: MAX_INDEX + 1 }).map((_, i) => (
-                  <button 
-                    key={i} 
-                    onClick={() => setActiveCarouselIndex(i)}
-                    className={`h-1.5 rounded-full transition-all duration-500 ${i === activeCarouselIndex ? 'w-10 bg-black' : 'w-2 bg-gray-200 hover:bg-gray-300'}`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8 w-full">
-              {[
-                { title: 'AI-Powered Furniture', desc: 'Physically accurate object placement and lighting.' },
-                { title: 'Cinematic Tours', desc: 'Automatically generated 10s video walkthroughs.' },
-                { title: 'Brand Ready', desc: 'Download in 4K with custom watermarking.' }
-              ].map((item, idx) => (
-                <div key={idx} className="p-10 bg-white rounded-[2rem] border border-gray-100 shadow-sm text-left hover:shadow-md transition-shadow">
-                  <div className="w-12 h-12 bg-gray-50 rounded-2xl flex items-center justify-center mb-6">
-                     <div className="w-6 h-6 bg-black rounded-lg"></div>
-                  </div>
-                  <h3 className="text-xl font-bold mb-3">{item.title}</h3>
-                  <p className="text-gray-500 text-sm leading-relaxed">{item.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {step === AppStep.UPLOAD && (
-          <div className="max-w-3xl mx-auto py-12">
-            <div className="mb-12 text-center">
-              <h2 className="text-4xl font-display font-bold mb-4">Upload Property Photo</h2>
-              <p className="text-gray-500 text-lg">
-                {state.selectedStyle 
-                  ? `You've selected ${state.selectedStyle.name}. Now, let's see your empty space.`
-                  : "For best results, use a high-resolution, well-lit photo of an empty room."}
-              </p>
-            </div>
-            <div className="relative group bg-white border-2 border-dashed border-gray-200 rounded-[2.5rem] p-20 transition-all hover:border-black flex flex-col items-center justify-center cursor-pointer overflow-hidden shadow-sm hover:shadow-xl">
-              <input 
-                type="file" 
-                className="absolute inset-0 opacity-0 cursor-pointer z-10" 
-                onChange={handleFileUpload}
-                accept="image/*"
-              />
-              <div className="w-24 h-24 bg-indigo-50 rounded-[2rem] flex items-center justify-center mb-8 group-hover:scale-110 transition-transform duration-500">
-                <svg className="w-12 h-12 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
-                </svg>
-              </div>
-              <p className="text-2xl font-bold text-gray-900 mb-2">Click or drag to upload</p>
-              <p className="text-gray-400">High-resolution PNG, JPG, or WEBP</p>
-            </div>
-            {state.selectedStyle && (
-              <div className="mt-12 p-6 bg-indigo-50 rounded-3xl border border-indigo-100 flex items-center justify-between animate-in slide-in-from-bottom-2">
-                <div className="flex items-center">
-                  <img src={state.selectedStyle.thumbnail} className="w-16 h-16 rounded-2xl object-cover mr-6 shadow-sm" />
-                  <div>
-                    <p className="text-[10px] text-indigo-500 font-bold uppercase tracking-widest mb-1">Active Design Preset</p>
-                    <p className="text-xl font-bold text-gray-900">{state.selectedStyle.name}</p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setState(prev => ({ ...prev, selectedStyle: null }))}
-                  className="px-6 py-3 bg-white text-sm text-gray-600 hover:text-red-500 font-bold rounded-xl transition-colors shadow-sm"
-                >
-                  Change Style
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {step === AppStep.STAGING && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-16 py-8">
-            <div className="lg:col-span-7">
-              <div className="sticky top-32">
-                <div className="mb-8">
-                  <h2 className="text-4xl font-display font-bold mb-2">Visualize Space</h2>
-                  <p className="text-gray-400 font-medium">{state.stagedImage ? "Digital Renovation Complete" : "Original Architecture"}</p>
-                </div>
-                
-                <div ref={resultRef} className="relative aspect-[16/10] bg-gray-100 rounded-[2.5rem] overflow-hidden shadow-2xl border border-gray-100 transition-all duration-700">
-                  {state.stagedImage ? (
-                    <img src={state.stagedImage} alt="Staged" className="w-full h-full object-cover animate-in fade-in zoom-in-95 duration-1000" />
-                  ) : (
-                    <img src={state.originalImage!} alt="Original" className="w-full h-full object-cover" />
-                  )}
-                  {isProcessing && (
-                    <div className="absolute inset-0 bg-black/60 backdrop-blur-md flex flex-col items-center justify-center text-white p-12 text-center">
-                      <div className="relative w-24 h-24 mb-10">
-                         <div className="absolute inset-0 border-4 border-indigo-500/20 rounded-full"></div>
-                         <div className="absolute inset-0 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
-                      </div>
-                      <h3 className="text-2xl font-bold mb-3">Crafting Interior...</h3>
-                      <p className="text-gray-300 max-w-xs">{processingMessage}</p>
-                    </div>
-                  )}
-                </div>
-
-                {state.stagedImage && !isProcessing && (
-                  <div className="mt-12 flex flex-col items-center animate-in slide-in-from-bottom-8 duration-1000">
-                    <button 
-                      onClick={handleGenerateVideo}
-                      disabled={isProcessing}
-                      className="group relative flex items-center justify-center space-x-4 px-12 py-6 bg-indigo-600 text-white rounded-full font-bold text-xl hover:bg-indigo-700 transition-all shadow-2xl hover:shadow-[0_20px_50px_rgba(79,70,229,0.3)] hover:-translate-y-1"
-                    >
-                      <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                      </svg>
-                      <span>Create Cinematic Tour (-{COST_STAGED_VIDEO})</span>
-                    </button>
-                    <p className="mt-6 text-sm text-gray-400 font-medium">Generate a professional 1080p motion walkthrough</p>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 space-y-10">
-              <section>
-                <h3 className="text-2xl font-bold mb-6 flex items-center">
-                  <span className="w-10 h-10 bg-black text-white rounded-2xl flex items-center justify-center text-sm font-bold mr-4 shadow-lg">1</span>
-                  Design Direction
-                </h3>
-                <div className="grid grid-cols-2 gap-5">
-                  {STAGING_STYLES.map((style) => (
-                    <StyleCard 
-                      key={style.id} 
-                      style={style} 
-                      isSelected={state.selectedStyle?.id === style.id}
-                      onSelect={(s) => setState(prev => ({ ...prev, selectedStyle: s }))}
-                    />
-                  ))}
-                </div>
-              </section>
-
-              <section className="p-8 bg-white rounded-[2rem] border border-gray-100 shadow-xl">
-                <h3 className="text-2xl font-bold mb-4 flex items-center">
-                  <span className="w-10 h-10 bg-black text-white rounded-2xl flex items-center justify-center text-sm font-bold mr-4 shadow-lg">2</span>
-                  Generate Interior
-                </h3>
-                <p className="text-gray-500 mb-8 leading-relaxed">
-                  Our advanced vision model will intelligently analyze your room's dimensions and lighting to place high-quality furniture.
-                </p>
-                <button 
-                  onClick={handleGenerateStaging}
-                  disabled={!state.selectedStyle || isProcessing}
-                  className="w-full py-5 bg-black text-white rounded-[1.25rem] font-bold text-xl hover:bg-gray-800 transition-all disabled:opacity-30 shadow-xl active:scale-95"
-                >
-                  Apply Staging (-{COST_STAGED_IMAGE})
-                </button>
-              </section>
-            </div>
-          </div>
-        )}
-
-        {(step === AppStep.VIDEO_GEN || step === AppStep.PREVIEW) && (
-          <div className="max-w-5xl mx-auto py-8">
-            <div className="mb-12 text-center">
-              <h2 className="text-5xl font-display font-bold mb-4">Tour Presentation</h2>
-              <p className="text-gray-400 text-lg font-medium">Professional cinematic motion staging for your listing.</p>
-            </div>
-
-            <div className="relative aspect-video bg-black rounded-[3rem] overflow-hidden shadow-[0_40px_100px_rgba(0,0,0,0.2)] mb-16 group">
-              {step === AppStep.VIDEO_GEN ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-white bg-gray-900 overflow-hidden">
-                   <div className="relative w-32 h-32 mb-12">
-                      <div className="absolute inset-0 border-8 border-white/10 rounded-full"></div>
-                      <div className="absolute inset-0 border-8 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
-                   </div>
-                   <h3 className="text-3xl font-bold mb-4">Rendering cinematic motion...</h3>
-                   <p className="text-gray-400 max-w-sm text-center leading-relaxed">{processingMessage}</p>
-                   {/* Abstract background elements */}
-                   <div className="absolute -top-24 -left-24 w-96 h-96 bg-indigo-500/10 blur-[120px] rounded-full"></div>
-                   <div className="absolute -bottom-24 -right-24 w-96 h-96 bg-purple-500/10 blur-[120px] rounded-full"></div>
-                </div>
-              ) : (
-                <video 
-                  src={state.stagedVideoUrl!} 
-                  controls 
-                  autoPlay 
-                  loop 
-                  className="w-full h-full object-cover"
-                />
-              )}
-            </div>
-
-            {step === AppStep.PREVIEW && (
-              <div className="flex flex-col md:flex-row items-center justify-center space-y-6 md:space-y-0 md:space-x-8 animate-in slide-in-from-bottom-6 duration-700">
-                <a 
-                  href={state.stagedVideoUrl!} 
-                  download="VirtualStagedTour.mp4"
-                  className="px-14 py-6 bg-black text-white rounded-full font-bold text-xl hover:bg-gray-800 transition-all shadow-2xl flex items-center group/dl"
-                >
-                  <svg className="w-6 h-6 mr-3 group-hover/dl:translate-y-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                  </svg>
-                  Download HD Presentation
-                </a>
-                <button 
-                  onClick={handleReset}
-                  className="px-14 py-6 bg-white border border-gray-100 text-gray-900 rounded-full font-bold text-xl hover:bg-gray-50 transition-all shadow-sm"
-                >
-                  Start New Project
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </main>
-
-      <footer className="mt-40 pt-16 border-t border-gray-100 max-w-7xl mx-auto pb-12">
-        <div className="flex flex-col md:flex-row justify-between items-center text-sm text-gray-400 space-y-6 md:space-y-0">
-          <div className="flex flex-col items-center md:items-start">
-             <div className="flex items-center space-x-2 mb-2">
-                <div className="w-6 h-6 bg-black rounded flex items-center justify-center">
-                   <span className="text-white text-[10px] font-bold">S</span>
-                </div>
-                <span className="text-gray-900 font-bold tracking-tight">StagedAI</span>
-             </div>
-             <p>© 2025 StagedAI - Professional Real Estate Visualization.</p>
-          </div>
-          <div className="flex space-x-10 font-medium">
-            <a href="#" className="hover:text-black transition-colors">Privacy</a>
-            <a href="#" className="hover:text-black transition-colors">Terms</a>
-            <a href="#" className="hover:text-black transition-colors">Support</a>
-            <a href="#" className="hover:text-black transition-colors">Enterprise</a>
-          </div>
-        </div>
-      </footer>
-    </div>
+        <button className="lg:hidden text-white text-2xl w-11 h-11 inline-flex items-center justify-center rounded-full hover:bg-white/10" onClick={() => setMobileMenu(!mobileMenu)} aria-label="Toggle menu" aria-expanded={mobileMenu}>{mobileMenu ? "×" : "☰"}</button>
+      </div>
+      {mobileMenu && <div className="lg:hidden bg-[#171914] px-6 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex flex-col gap-2 text-white/75 text-sm shadow-2xl"><a onClick={() => setMobileMenu(false)} href="#how-it-works">How it works</a><a onClick={() => setMobileMenu(false)} href="#showcase">Showcase</a><button onClick={() => { setMobileMenu(false); scrollToPricing(); }}>Pricing</button><button onClick={startProject} className="bg-[#d5fa62] text-black rounded-full p-3 font-bold">Start staging</button></div>}
+    </header>
   );
+
+  const renderLanding = () => (
+    <>
+      <section data-reveal className="relative min-h-0 lg:min-h-[830px] overflow-hidden bg-[#10110f]">
+        <div className="absolute inset-0"><SafeImage src="https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=2200&q=90" className="w-full h-full object-cover opacity-40" /><div className="absolute inset-0 bg-gradient-to-r from-[#10110f] via-[#10110f]/90 to-[#10110f]/20" /><div className="absolute inset-0 bg-gradient-to-t from-[#10110f] via-transparent to-[#10110f]/20" /></div>
+        <div className="relative max-w-[1440px] mx-auto px-5 md:px-10 pt-28 md:pt-40 pb-14 md:pb-24 grid lg:grid-cols-[1.05fr_.95fr] gap-9 md:gap-14 items-center">
+          <div className="max-w-2xl">
+            <div className="inline-flex items-center gap-2 border border-[#d5fa62]/25 bg-[#d5fa62]/10 rounded-full px-4 py-2 text-[#d5fa62] text-[10px] tracking-[.22em] font-bold uppercase mb-8"><span className="w-1.5 h-1.5 bg-[#d5fa62] rounded-full animate-pulse" /> Virtual staging, reimagined</div>
+            <h1 className="text-[clamp(3.15rem,7.2vw,6.9rem)] leading-[.91] tracking-[-.075em] font-semibold text-white mb-8">Empty rooms.<br /><span className="text-[#d5fa62] italic font-normal">Full potential.</span></h1>
+            <p className="text-white/65 text-base md:text-xl leading-relaxed max-w-xl mb-7 md:mb-10">Turn empty property photos into beautifully staged spaces and cinematic listing tours. A better first impression, in a fraction of the time.</p>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button onClick={startProject} className="bg-[#d5fa62] text-[#171914] px-8 py-5 rounded-full font-bold text-sm hover:bg-[#e3ff91] transition-all hover:-translate-y-1 shadow-[0_12px_45px_rgba(213,250,98,.16)]">Stage your first room <span className="ml-4">↗</span></button>
+              <button onClick={() => document.getElementById('showcase')?.scrollIntoView({ behavior: 'smooth' })} className="border border-white/20 text-white px-8 py-5 rounded-full font-semibold text-sm hover:bg-white/10 transition">Explore the work <span className="ml-3">↓</span></button>
+            </div>
+            <div className="mt-8 md:mt-14 flex flex-wrap gap-x-5 md:gap-x-8 gap-y-3 text-[11px] uppercase tracking-[.16em] text-white/45"><span>01 / Upload</span><span>02 / Design</span><span>03 / Reveal</span></div>
+          </div>
+          <div className="relative max-w-[620px] w-full justify-self-center lg:justify-self-end mt-2 md:mt-0">
+            <div className="absolute -inset-8 bg-[#d5fa62]/10 blur-[90px] rounded-full" />
+            <div className="relative rounded-[1.4rem] md:rounded-[2rem] overflow-hidden border border-white/15 shadow-2xl md:rotate-[2deg]">
+              <SafeImage src="https://images.unsplash.com/photo-1600607687939-ce8a6c2518c?auto=format&fit=crop&w=1200&q=90" className="w-full aspect-[16/10] md:aspect-[4/5] object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
+              <div className="absolute bottom-7 left-7 right-7 flex justify-between items-end"><div><p className="text-[#d5fa62] text-[10px] tracking-[.2em] font-bold mb-2">THE REVEAL</p><p className="text-white text-2xl font-semibold tracking-tight">A space to fall for.</p></div><span className="w-12 h-12 rounded-full bg-[#d5fa62] text-black flex items-center justify-center text-xl">↗</span></div>
+            </div>
+            <div className="absolute left-3 md:-left-8 -bottom-4 md:bottom-16 bg-[#f2f0e9] text-[#171914] p-3 md:p-5 rounded-2xl shadow-xl max-w-[170px] md:max-w-[190px] -rotate-[2deg] md:-rotate-[4deg]"><p className="text-[9px] tracking-[.2em] font-bold text-black/45 mb-2">MADE FOR THE MARKET</p><p className="text-lg font-semibold leading-tight">Make them see the possibility.</p></div>
+          </div>
+        </div>
+        <div className="absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
+      </section>
+
+      <section className="bg-[#d5fa62] text-[#171914] py-6 overflow-hidden"><div className="flex items-center justify-around gap-10 whitespace-nowrap text-[11px] tracking-[.2em] font-black uppercase"><span>Virtual staging</span><span>✳</span><span>Interior intelligence</span><span>✳</span><span>Cinematic property tours</span><span>✳</span><span>Built for agents</span><span>✳</span><span>Virtual staging</span></div></section>
+
+      <section id="how-it-works" className="scroll-mt-20 bg-[#f2f0e9] text-[#171914] py-16 md:py-36">
+        <div className="max-w-[1440px] mx-auto px-5 md:px-10">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 mb-16"><div><p className="text-xs tracking-[.2em] uppercase font-bold text-[#68705a] mb-5">A simple three-step flow</p><h2 className="text-5xl md:text-7xl leading-[.95] tracking-[-.07em] font-semibold max-w-3xl">From empty to <span className="italic font-normal">exceptional.</span></h2></div><p className="text-[#171914]/60 max-w-sm leading-relaxed">No complicated software. No design skills required. Just a room, a direction and a little imagination.</p></div>
+          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-4 -mx-1 px-1">
+            {[{n:'01',title:'Bring the room',desc:'Upload a clear photo of an empty or lightly furnished space. We keep the bones of the room intact.',img:'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=900&q=85'},{n:'02',title:'Set the mood',desc:'Choose a design direction that fits the property and the people you want to reach.',img:'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=900&q=85'},{n:'03',title:'Make the reveal',desc:'Generate your staged image, then turn it into a cinematic video tour ready to share.',img:'https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=900&q=85'}].map(item => <div key={item.n} className="group bg-white rounded-[1.7rem] overflow-hidden min-w-[min(82vw,390px)] md:min-w-[360px] snap-start shrink-0"><div className="relative overflow-hidden"><SafeImage src={item.img} className="w-full aspect-[5/4] object-cover group-hover:scale-105 transition duration-700" /><span className="absolute top-5 left-5 bg-[#d5fa62] px-3 py-2 rounded-full text-xs font-black">{item.n}</span></div><div className="p-8"><h3 className="text-2xl font-semibold tracking-tight mb-3">{item.title}</h3><p className="text-sm leading-relaxed text-black/55">{item.desc}</p></div></div>)}
+          </div>
+        </div>
+      </section>
+
+      <section id="showcase" className="scroll-mt-20 bg-[#171914] text-white py-16 md:py-36">
+        <div className="max-w-[1440px] mx-auto px-5 md:px-10">
+          <div className="flex flex-col md:flex-row justify-between md:items-end gap-6 mb-14"><div><p className="text-[#d5fa62] text-xs tracking-[.2em] uppercase font-bold mb-5">A little inspiration</p><h2 className="text-5xl md:text-7xl tracking-[-.07em] leading-none font-semibold">Find your <span className="italic font-normal text-[#d5fa62]">style.</span></h2></div><p className="text-white/50 max-w-sm text-sm leading-relaxed">Different properties call for different stories. Pick a direction and make it your own.</p></div>
+          <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-4 -mx-1 px-1">{SHOWCASE.map((item) => <button key={item.title} onClick={() => { const s = STAGING_STYLES.find(x => x.id === item.style); if (s) chooseStyle(s); startProject(); }} className="group text-left min-w-[min(78vw,340px)] md:min-w-[290px] snap-start shrink-0"><div className="relative overflow-hidden rounded-[1.4rem]"><SafeImage src={item.image} className="w-full aspect-[4/5] object-cover group-hover:scale-105 transition duration-700" /><div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" /><span className="absolute top-5 left-5 text-[9px] tracking-[.2em] font-bold text-white/75">{item.type}</span><span className="absolute bottom-5 left-5 right-5 flex items-end justify-between"><span className="text-xl font-semibold">{item.title}</span><span className="w-9 h-9 rounded-full bg-[#d5fa62] text-black flex items-center justify-center opacity-0 group-hover:opacity-100 transition">↗</span></span></div></button>)}</div>
+        </div>
+      </section>
+
+      <section className="bg-[#e8e6dc] text-[#171914] py-28"><div className="max-w-[1440px] mx-auto px-5 md:px-10 grid lg:grid-cols-2 gap-14 items-center"><div><p className="text-xs tracking-[.2em] uppercase font-bold text-[#68705a] mb-5">Built for better listings</p><h2 className="text-5xl md:text-7xl tracking-[-.07em] leading-[.95] font-semibold mb-8">Sell the feeling.<br /><span className="italic font-normal">Not just the floorplan.</span></h2><p className="text-black/55 leading-relaxed max-w-lg mb-9">Help buyers picture their life in a property before they ever step through the door. Create polished visuals for listings, campaigns and client presentations.</p><button onClick={startProject} className="bg-[#171914] text-white rounded-full px-8 py-5 font-bold text-sm hover:bg-black transition">Create your first visual ↗</button></div><div className="grid grid-cols-2 gap-3"><SafeImage src="https://images.unsplash.com/photo-1600607687939-ce8a6c2518?auto=format&fit=crop&w=800&q=85" className="rounded-2xl w-full aspect-[4/5] object-cover mt-12" /><SafeImage src="https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=800&q=85" className="rounded-2xl w-full aspect-[4/5] object-cover" /></div></div></section>
+
+      <section ref={pricingRef} id="pricing" className="bg-[#10110f] text-white py-16 md:py-36 scroll-mt-20">
+        <div className="max-w-[1440px] mx-auto px-5 md:px-10">
+          <div className="text-center max-w-3xl mx-auto mb-14"><p className="text-[#d5fa62] text-xs tracking-[.2em] uppercase font-bold mb-5">Straightforward plans</p><h2 className="text-5xl md:text-7xl tracking-[-.07em] leading-none font-semibold mb-6">Room to <span className="italic font-normal text-[#d5fa62]">grow.</span></h2><p className="text-white/50">Start for free. Upgrade when your listings demand more.</p><div className="inline-flex bg-white/5 border border-white/10 rounded-full p-1 mt-8"><button onClick={() => setBilling('monthly')} className={`px-5 py-2.5 rounded-full text-xs font-bold ${billing === 'monthly' ? 'bg-[#d5fa62] text-black' : 'text-white/55'}`}>Monthly</button><button onClick={() => setBilling('yearly')} className={`px-5 py-2.5 rounded-full text-xs font-bold ${billing === 'yearly' ? 'bg-[#d5fa62] text-black' : 'text-white/55'}`}>Yearly <span className="ml-1 text-[9px] opacity-70">SAVE 2 MONTHS</span></button></div></div>
+          <div className="flex sm:grid sm:grid-cols-2 xl:grid-cols-4 gap-4 overflow-x-auto snap-x snap-mandatory pb-5 -mx-5 px-5 sm:mx-0 sm:px-0">{PLANS.map(plan => { const amount = plan.price === 'Free' ? 'Free' : billing === 'yearly' ? `$${Number(plan.price.slice(1)) * 10}` : plan.price; return <div key={plan.name} className={`relative rounded-[1.6rem] p-6 md:p-7 flex flex-col min-h-[420px] min-w-[min(84vw,340px)] sm:min-w-0 snap-start ${plan.featured ? 'bg-[#d5fa62] text-[#171914] ring-2 ring-[#d5fa62] scale-[1.01]' : 'bg-[#1b1d18] border border-white/10 text-white'}`}>{plan.tag && <span className="absolute -top-3 left-7 bg-white text-black px-3 py-1.5 rounded-full text-[9px] tracking-[.16em] font-black">{plan.tag}</span>}<p className={`text-xs font-bold tracking-[.16em] uppercase mb-4 ${plan.featured ? 'text-black/50' : 'text-white/40'}`}>{plan.name}</p><div className="flex items-baseline gap-2 mb-3"><span className="text-5xl font-semibold tracking-[-.07em]">{amount}</span><span className={`text-xs ${plan.featured ? 'text-black/50' : 'text-white/40'}`}>{plan.price === 'Free' ? 'forever' : billing === 'yearly' ? '/ year' : plan.cadence}</span></div><p className={`text-sm min-h-10 mb-7 ${plan.featured ? 'text-black/60' : 'text-white/50'}`}>{plan.description}</p><button onClick={() => selectPlan(plan.name)} className={`w-full py-4 rounded-full font-bold text-xs transition hover:-translate-y-0.5 ${plan.featured ? 'bg-[#171914] text-white hover:bg-black' : 'bg-white text-black hover:bg-[#d5fa62]'}`}>{plan.price === 'Free' ? 'Start for free' : 'Choose ' + plan.name} ↗</button><div className={`h-px my-7 ${plan.featured ? 'bg-black/15' : 'bg-white/10'}`} /><p className="text-[10px] uppercase tracking-[.16em] font-bold mb-4 opacity-55">Included</p><ul className="space-y-3">{plan.features.map(f => <li key={f} className="flex gap-3 text-xs"><span className="font-bold">✓</span><span className={plan.featured ? 'text-black/70' : 'text-white/65'}>{f}</span></li>)}</ul></div>; })}</div>
+          <p className="text-center text-[11px] text-white/30 mt-8">Plan prices shown in USD. Final billing, taxes and credit allowances will be confirmed at checkout.</p>
+        </div>
+      </section>
+
+      <section id="faq" className="scroll-mt-20 bg-[#f2f0e9] text-[#171914] py-28"><div className="max-w-4xl mx-auto px-5 md:px-10"><p className="text-xs tracking-[.2em] uppercase font-bold text-[#68705a] mb-5">Good to know</p><h2 className="text-5xl md:text-6xl tracking-[-.07em] font-semibold mb-12">A few things, <span className="italic font-normal">answered.</span></h2><div className="divide-y divide-black/10">{[{q:'Do I need design experience?',a:'Not at all. Upload a room, choose a style and let VP-Stager do the heavy lifting.'},{q:'Can I use the images in property listings?',a:'Commercial usage is included in the paid Professional, Agency and Enterprise plans. Always follow your local listing and image disclosure rules.'},{q:'Can I create video tours too?',a:'Yes. Once you have a staged image, you can create a cinematic motion tour from the same project.'},{q:'Can I change plans later?',a:'The plan structure is designed to scale from individual agents to busy agencies. Subscription management will be available through the connected billing system.'}].map((f,i)=><details key={i} className="py-6 group"><summary className="flex justify-between gap-6 cursor-pointer list-none text-lg font-semibold">{f.q}<span className="text-2xl font-light group-open:rotate-45 transition">+</span></summary><p className="text-sm text-black/55 leading-relaxed max-w-2xl mt-4">{f.a}</p></details>)}</div></div></section>
+      <section className="bg-[#d5fa62] text-[#171914] py-24"><div className="max-w-[1440px] mx-auto px-5 md:px-10 flex flex-col md:flex-row items-start md:items-end justify-between gap-10"><h2 className="text-5xl md:text-7xl tracking-[-.07em] leading-[.93] font-semibold max-w-3xl">The next viewing<br />starts <span className="italic font-normal">right here.</span></h2><button onClick={startProject} className="bg-[#171914] text-white rounded-full px-9 py-5 text-sm font-bold hover:bg-black transition">Start staging ↗</button></div></section>
+    </>
+  );
+
+  const renderRoomComparison = (large = false) => {
+    if (!state.originalImage || !state.stagedImage) return null;
+    return (
+      <div className={large ? "w-full max-w-[min(94vw,1500px)] mx-auto" : "w-full"}>
+        <div className={`relative w-full overflow-hidden rounded-2xl bg-[#e9e8e2] aspect-[4/3] ${large ? "max-h-[78dvh]" : ""}`}>
+          <img src={state.stagedImage} alt="Staged room" className="absolute inset-0 w-full h-full object-contain md:object-cover select-none" draggable={false} />
+          <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - comparisonPosition}% 0 0)` }}>
+            <img src={state.originalImage} alt="Original room" className="absolute inset-0 w-full h-full object-contain md:object-cover select-none" draggable={false} />
+          </div>
+          <div className="absolute top-3 left-3 rounded-full bg-black/65 text-white text-[10px] font-bold tracking-wider uppercase px-3 py-2 backdrop-blur-sm">Before</div>
+          <div className="absolute top-3 right-3 rounded-full bg-black/65 text-white text-[10px] font-bold tracking-wider uppercase px-3 py-2 backdrop-blur-sm">After</div>
+          <div className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_12px_rgba(0,0,0,.35)] pointer-events-none" style={{ left: `${comparisonPosition}%` }}>
+            <div className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#d5fa62] border-[3px] border-white shadow-xl flex items-center justify-center text-[#171914] font-black">↔</div>
+          </div>
+          <input aria-label="Compare original and staged room" type="range" min="0" max="100" value={comparisonPosition} onChange={event => setComparisonPosition(Number(event.target.value))} className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize touch-pan-y" />
+        </div>
+        <div className="flex items-center gap-3 mt-3 px-1">
+          <span className="text-[10px] font-bold text-black/45 uppercase">Before</span>
+          <input aria-label="Adjust before and after comparison" type="range" min="0" max="100" value={comparisonPosition} onChange={event => setComparisonPosition(Number(event.target.value))} className="w-full h-2 accent-[#71833e] cursor-ew-resize" />
+          <span className="text-[10px] font-bold text-black/45 uppercase">After</span>
+        </div>
+        {!large && <div className="flex items-center justify-between gap-3 mt-3">
+          <p className="text-[11px] text-black/40">Slide to compare · tap to expand</p>
+          <button onClick={() => setIsPreviewOpen(true)} className="rounded-full border border-black/10 px-4 py-2.5 text-xs font-bold hover:bg-black/5">Full screen ⤢</button>
+        </div>}
+      </div>
+    );
+  };
+
+  const renderWorkspace = () => (
+    <section ref={workspaceRef} className="min-h-screen bg-[#f0efe9] text-[#171914] pt-24 md:pt-28 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-20">
+      <div className="max-w-[1440px] mx-auto px-5 md:px-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10"><div><button onClick={resetProject} className="text-xs text-black/45 hover:text-black mb-5">← Back to home</button><p className="text-xs tracking-[.2em] uppercase font-bold text-[#78805f] mb-3">Your creative workspace</p><h1 className="text-4xl md:text-6xl tracking-[-.07em] font-semibold">{step === AppStep.PREVIEW ? 'Your tour is ready.' : step === AppStep.VIDEO_GEN ? 'Creating your tour…' : step === AppStep.UPLOAD ? 'Start with a space.' : 'Shape the space.'}</h1></div><div className="flex gap-2 overflow-x-auto pb-1">{['Upload','Design','Export'].map((label,i)=><div key={label} className={`flex items-center gap-2 px-4 py-2 rounded-full text-[10px] tracking-wider font-bold uppercase ${activeStep >= i+1 ? 'bg-[#171914] text-white' : 'bg-white text-black/35'}`}><span>{i+1}</span><span className="hidden sm:inline">{label}</span></div>)}</div></div>
+        {error && <div className="mb-7 bg-red-50 border border-red-200 text-red-700 rounded-xl px-5 py-4 text-sm">{error}</div>}
+        {step === AppStep.UPLOAD && <div className="grid lg:grid-cols-[1.1fr_.9fr] gap-8"><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-6 md:p-12 min-h-0 md:min-h-[480px] flex flex-col justify-center"><div className="w-14 h-14 rounded-2xl bg-[#eaf5ce] text-[#46552b] flex items-center justify-center text-2xl mb-8">↑</div><h2 className="text-3xl md:text-4xl tracking-[-.05em] font-semibold mb-3">Bring your room to life.</h2><p className="text-sm text-black/50 max-w-md leading-relaxed mb-9">Upload a well-lit photo of an empty room. Straight walls, clear corners and a level camera angle help create the best result.</p><button onClick={() => uploadRef.current?.click()} className="bg-[#171914] text-white rounded-full px-7 py-4 font-bold text-sm w-fit hover:bg-black">Choose a photo ↗</button><input ref={uploadRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFileUpload} className="hidden" /><p className="text-[10px] text-black/35 mt-5">JPG, PNG or WEBP · Up to 20MB</p></div><div className="rounded-[1.5rem] md:rounded-[2rem] overflow-hidden relative min-h-[240px] md:min-h-[380px]"><SafeImage src="https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1000&q=85" className="absolute inset-0 w-full h-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent" /><div className="absolute bottom-8 left-8 text-white"><p className="text-[#d5fa62] text-[10px] tracking-[.2em] font-bold mb-2">A GOOD PHOTO MAKES ALL THE DIFFERENCE</p><p className="text-2xl font-semibold max-w-xs">Keep the architecture. Change the atmosphere.</p></div></div></div>}
+        {step === AppStep.STAGING && <div className="grid lg:grid-cols-[1.2fr_.8fr] gap-8"><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-3 md:p-6"><div className="flex items-center justify-between px-2 py-3"><div><p className="font-semibold">Room preview</p><p className="text-xs text-black/40">{state.stagedImage ? 'Your staged result' : 'Original photo'}</p></div><button onClick={() => setStep(AppStep.UPLOAD)} className="text-xs font-bold text-black/45 hover:text-black">Change photo</button></div><div className="relative rounded-[1.4rem] overflow-hidden bg-[#e9e8e2]">{state.stagedImage ? renderRoomComparison() : state.originalImage && <div className="aspect-[4/3]"><SafeImage src={state.originalImage} className="w-full h-full object-cover" /></div>}{isProcessing && <div className="absolute inset-0 bg-[#111]/70 backdrop-blur-sm flex flex-col items-center justify-center text-white text-center p-8"><div className="w-12 h-12 rounded-full border-2 border-[#d5fa62] border-t-transparent animate-spin mb-6" /><h3 className="text-xl font-semibold mb-2">Working on the details</h3><p className="text-sm text-white/55">{processingMessage}</p></div>}</div>{state.stagedImage && !isProcessing && <div className="mt-5 flex flex-col sm:flex-row gap-3"><button onClick={handleGenerateVideo} className="flex-1 bg-[#171914] text-white rounded-full py-4 font-bold text-sm hover:bg-black">Create cinematic tour · {COST_STAGED_VIDEO} credits ↗</button><a href={state.stagedImage} download="vp-stager-image.png" className="px-6 py-4 rounded-full border border-black/10 text-center text-sm font-bold">Download image ↓</a></div>}</div><div className="bg-white rounded-[1.5rem] md:rounded-[2rem] p-5 md:p-8"><p className="text-xs tracking-[.18em] uppercase font-bold text-[#78805f] mb-2">01 / Choose a direction</p><h2 className="text-2xl font-semibold tracking-tight mb-2">What should it feel like?</h2><p className="text-xs text-black/45 mb-6">Choose a style. You can change it before generating.</p>{state.selectedStyle && !isChangingStyle ? (
+              <div className="rounded-2xl border border-[#d5fa62]/60 bg-[#f7f9ef] p-4">
+                <div className="flex items-center gap-3">
+                  <SafeImage src={state.selectedStyle.thumbnail} alt={state.selectedStyle.name} className="w-16 h-16 rounded-xl object-cover" />
+                  <div className="min-w-0 flex-1"><p className="text-[10px] uppercase tracking-widest font-bold text-[#78805f] mb-1">Direction selected</p><p className="font-semibold">{state.selectedStyle.name}</p><p className="text-xs text-black/45">This style will be used for your staging.</p></div>
+                  <span className="text-lg font-bold text-[#687b37]">✓</span>
+                </div>
+                <button onClick={() => setIsChangingStyle(true)} className="mt-4 text-xs font-bold underline underline-offset-4">Change design direction</button>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2.5 md:gap-3">{STAGING_STYLES.map(style=><StyleCard key={style.id} style={style} isSelected={state.selectedStyle?.id === style.id} onSelect={chooseStyle} />)}</div>
+                {state.selectedStyle && <button onClick={() => setIsChangingStyle(false)} className="w-full mt-3 text-xs font-bold text-black/50">Keep {state.selectedStyle.name} ↗</button>}
+              </>
+            )}<button onClick={handleGenerateStaging} disabled={!state.selectedStyle || isProcessing || !!state.stagedImage} className="w-full mt-5 md:mt-7 sticky bottom-3 z-20 shadow-[0_8px_30px_rgba(23,25,20,.18)] md:static md:shadow-none bg-[#d5fa62] text-[#171914] rounded-full py-4 font-bold text-sm disabled:opacity-40 hover:bg-[#e3ff91] transition">Generate staging · {COST_STAGED_IMAGE} credits ↗</button>{state.stagedImage && <button onClick={() => setState(prev => ({...prev, stagedImage:null}))} className="w-full mt-3 text-xs text-black/45 hover:text-black">Try another style</button>}</div></div>}
+        {(step === AppStep.VIDEO_GEN || step === AppStep.PREVIEW) && <div className="max-w-5xl mx-auto bg-white rounded-[2rem] p-5 md:p-8"><div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6"><div><p className="text-xs tracking-[.18em] uppercase font-bold text-[#78805f] mb-2">02 / Your property film</p><h2 className="text-3xl font-semibold tracking-tight">{step === AppStep.PREVIEW ? 'Ready for its close-up.' : 'Rendering the reveal…'}</h2></div><button onClick={() => setStep(AppStep.STAGING)} className="text-xs font-bold text-black/45">← Back to image</button></div><div className="aspect-video rounded-[1.4rem] bg-[#171914] overflow-hidden flex items-center justify-center">{step === AppStep.VIDEO_GEN ? <div className="text-center text-white p-8"><div className="w-14 h-14 rounded-full border-2 border-[#d5fa62] border-t-transparent animate-spin mx-auto mb-6" /><p className="text-xl font-semibold mb-2">A little cinematic magic.</p><p className="text-sm text-white/45">{processingMessage}</p></div> : state.stagedVideoUrl ? <video src={state.stagedVideoUrl} controls autoPlay loop className="w-full h-full object-cover" /> : null}</div>{step === AppStep.PREVIEW && <div className="flex flex-col sm:flex-row gap-3 mt-6"><a href={state.stagedVideoUrl || '#'} download="VP-Stager-Tour.mp4" className="bg-[#171914] text-white rounded-full py-4 px-8 text-center text-sm font-bold">Download video ↓</a><button onClick={resetProject} className="border border-black/10 rounded-full py-4 px-8 text-sm font-bold">Create another project ↗</button></div>}</div>}
+      </div>
+    </section>
+  );
+
+  return <div className="min-h-screen bg-[#10110f] font-sans">{renderHeader()}{step === AppStep.LANDING ? renderLanding() : renderWorkspace()}<footer className="bg-[#10110f] border-t border-white/10 text-white/40 py-10"><div className="max-w-[1440px] mx-auto px-5 md:px-10 flex flex-col md:flex-row justify-between gap-5 text-xs"><span className="text-white font-semibold tracking-tight">VP STAGER<span className="text-[#d5fa62]">.</span></span><span>Virtual staging for the way property is marketed now.</span><span>© 2026 VP-Stager · Privacy · Terms</span></div></footer>
+    {isPreviewOpen && state.stagedImage && state.originalImage && <div className="fixed inset-0 z-[120] bg-[#10110f]/95 backdrop-blur-xl flex flex-col justify-center px-3 py-4 md:p-8" onClick={() => setIsPreviewOpen(false)}>
+      <div className="flex items-center justify-between w-full max-w-[min(94vw,1500px)] mx-auto mb-3 text-white" onClick={event => event.stopPropagation()}>
+        <div><p className="text-[10px] uppercase tracking-[.2em] text-[#d5fa62] font-bold">Room transformation</p><p className="text-sm text-white/65">Drag to reveal the difference</p></div>
+        <button onClick={() => setIsPreviewOpen(false)} aria-label="Close expanded preview" className="w-11 h-11 rounded-full bg-white/10 text-white text-2xl">×</button>
+      </div>
+      <div onClick={event => event.stopPropagation()}>{renderRoomComparison(true)}</div>
+      <div className="w-full max-w-[min(94vw,1500px)] mx-auto flex items-center justify-between text-white/50 text-xs mt-4"><span>← Original</span><span>Staged result →</span></div>
+    </div>}
+    {showPlanDialog && <div className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-md flex items-center justify-center p-4 md:p-5" onClick={() => setShowPlanDialog(false)}><div onClick={e => e.stopPropagation()} className="bg-[#f2f0e9] text-[#171914] rounded-[1.5rem] md:rounded-[2rem] p-6 md:p-10 max-w-md w-full max-h-[85dvh] overflow-y-auto shadow-2xl"><button onClick={() => setShowPlanDialog(false)} className="float-right text-2xl">×</button><p className="text-[10px] tracking-[.2em] uppercase font-black text-[#78805f] mb-4">Your next step</p><h3 className="text-3xl font-semibold tracking-[-.05em] mb-3">{selectedPlan} plan.</h3><p className="text-sm text-black/55 leading-relaxed mb-7">You’ve selected the {selectedPlan} plan. The subscription checkout and account activation will be connected when the billing service is configured.</p><div className="bg-white rounded-xl p-4 text-xs text-black/55 mb-7">Selected billing: <strong className="text-black">{billing}</strong><br />Plan: <strong className="text-black">{selectedPlan}</strong></div><button onClick={() => { setShowPlanDialog(false); startProject(); }} className="w-full bg-[#171914] text-white rounded-full py-4 font-bold text-sm">Try the workspace first ↗</button><p className="text-[10px] text-black/35 text-center mt-4">No payment has been taken.</p></div></div>}
+  </div>;
 };
 
 export default App;
